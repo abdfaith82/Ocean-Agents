@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.OceanAgents" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

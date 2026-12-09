@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.BIND_VPN_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <application
+        android:allowBackup="false"
+        android:name=".OceanApp"
+        android:label="Ocean Agents"
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
+        android:theme="@style/Theme.OceanAgents">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Ocean Agents v1.0: شاشة فريق الوكلاء (الواجهة المنقولة
+             من Claude Agents Team Muse). بلا intent-filter وبلا
+             android:process — تعمل في العملية الرئيسية فقط، لأن
+             BrowserHub ينشئ GeckoRuntime واحداً لكل عملية ولا يجوز
+             استضافته في عملية :tabN. -->
+        <activity
+            android:name=".AgentsActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:screenOrientation="sensor" />
+        <!-- Ocean Agents v1.0: خدمة KeepAlive (بوابة API المحلية) —
+             foregroundServiceType="dataSync"، والإذن المقابل
+             FOREGROUND_SERVICE_DATA_SYNC معلن أعلاه. -->
+        <service
+            android:name=".KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <!-- v1.5: خدمة VPN الخاصة بـ Underwater (محرك tun2socks).
+             خدمة OpenVPN معلنة في manifest مكتبة tim06 نفسها،
+             وخدمة WireGuard (GoBackend$VpnService) معلنة في manifest
+             مكتبة tunnel نفسها، وخدمة Tor معلنة في manifest مكتبة
+             tor-android — لا تُعاد كتابة أي منها هنا. -->
+        <service
+            android:name=".UnderwaterVpnService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:foregroundServiceType="specialUse">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+        <!-- FileProvider لصور كاميرا شاشة توليد الصور (ImageGenTab):
+             authorities تُحل عبر ${applicationId} إلى com.abd.oceanagents.fileprovider. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+        <activity android:name=".Tab1Activity" android:process=":tab1" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+        <activity android:name=".Tab2Activity" android:process=":tab2" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+        <activity android:name=".Tab3Activity" android:process=":tab3" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+        <activity android:name=".Tab4Activity" android:process=":tab4" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+        <activity android:name=".Tab5Activity" android:process=":tab5" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+        <activity android:name=".Tab6Activity" android:process=":tab6" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+    </application>
+</manifest>
