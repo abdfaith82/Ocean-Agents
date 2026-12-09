@@ -2,6 +2,7 @@ package com.abd.oceanagents
 
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -172,7 +173,7 @@ suspend fun trimVideo(src: File, startMs: Long, endMs: Long, out: File): Result<
                         val buffer = ByteBuffer.allocate(maxSize)
                         extractor.selectTrack(i)
                         extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                        val info = MediaMuxer.BufferInfo()
+                        val info = MediaCodec.BufferInfo()
                         while (true) {
                             info.offset = 0
                             info.size = extractor.readSampleData(buffer, 0)
@@ -227,7 +228,7 @@ private fun copyFileTracks(
         val maxSize = fmt.intOr(MediaFormat.KEY_MAX_INPUT_SIZE, 1024 * 1024).coerceAtLeast(64 * 1024)
         val buffer = ByteBuffer.allocate(maxSize)
         extractor.selectTrack(i)
-        val info = MediaMuxer.BufferInfo()
+        val info = MediaCodec.BufferInfo()
         var lastPts = 0L
         while (true) {
             info.offset = 0
@@ -255,7 +256,7 @@ suspend fun joinVideos(first: File, second: File, out: File): Result<File> =
             val p1 = probeVideo(first).getOrThrow()
             val p2 = probeVideo(second).getOrThrow()
             val mismatch = joinCompatibility(p1, p2)
-            require(mismatch == null) { mismatch }
+            require(mismatch == null) { mismatch ?: "مدخلات غير متطابقة" }
             require(p1.durationUs > 0 && p2.durationUs > 0) { "تعذّرت قراءة مدة أحد المقطعين" }
             val ex1 = MediaExtractor()
             val ex2 = MediaExtractor()
@@ -283,7 +284,7 @@ suspend fun joinVideos(first: File, second: File, out: File): Result<File> =
                         val maxSize = fmt.intOr(MediaFormat.KEY_MAX_INPUT_SIZE, 1024 * 1024).coerceAtLeast(64 * 1024)
                         val buffer = ByteBuffer.allocate(maxSize)
                         ex2.selectTrack(i)
-                        val info = MediaMuxer.BufferInfo()
+                        val info = MediaCodec.BufferInfo()
                         while (true) {
                             info.offset = 0
                             info.size = ex2.readSampleData(buffer, 0)
@@ -339,7 +340,7 @@ suspend fun extractAudio(src: File, out: File): Result<File> =
                     val maxSize = audioFormat.intOr(MediaFormat.KEY_MAX_INPUT_SIZE, 256 * 1024).coerceAtLeast(64 * 1024)
                     val buffer = ByteBuffer.allocate(maxSize)
                     extractor.selectTrack(audioTrack)
-                    val info = MediaMuxer.BufferInfo()
+                    val info = MediaCodec.BufferInfo()
                     var firstPts = -1L
                     while (true) {
                         info.offset = 0
