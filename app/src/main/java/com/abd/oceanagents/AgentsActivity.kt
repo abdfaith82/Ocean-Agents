@@ -180,6 +180,7 @@ private fun titleFor(dest: Int, current: Project?): String = when (dest) {
     23 -> tr("النماذج المختارة")
     24 -> tr("توليد الصور")
     25 -> tr("لوحة تحكم الفريق")
+    26 -> tr("أدوات الوسائط")
     6 -> tr("الرفع إلى GitHub")
     7 -> tr("المحاكي والسحابة")
     else -> tr("الملفات")
@@ -297,7 +298,7 @@ fun DrawerContent(
     val pinned = filtered.filter { it.pinned }
     val recent = filtered.filter { !it.pinned }.take(15)
     val nav = listOf(
-        Triple(8, "المحادثة", "💬"), Triple(1, "التشغيل", "▶️"), Triple(25, "لوحة تحكم الفريق", "📋"), Triple(15, "سير العمل", "🧭"), Triple(17, "النماذج", "✨"), Triple(18, "VPN", "🛡️"), Triple(19, "محطة الاختبار", "🧪"), Triple(20, "Muse4AI", "🎬"), Triple(21, "توليد الفيديو", "🎬"), Triple(24, "توليد الصور", "🖼️"), Triple(22, "المتصفح المجاني", "🌐"), Triple(23, "النماذج المختارة", "🗂️"), Triple(0, "الوكلاء", "🤖"), Triple(2, "المشاريع", "🗂️"),
+        Triple(8, "المحادثة", "💬"), Triple(1, "التشغيل", "▶️"), Triple(25, "لوحة تحكم الفريق", "📋"), Triple(15, "سير العمل", "🧭"), Triple(17, "النماذج", "✨"), Triple(18, "VPN", "🛡️"), Triple(19, "محطة الاختبار", "🧪"), Triple(20, "Muse4AI", "🎬"), Triple(21, "توليد الفيديو", "🎬"), Triple(26, "أدوات الوسائط", "🎞️"), Triple(24, "توليد الصور", "🖼️"), Triple(22, "المتصفح المجاني", "🌐"), Triple(23, "النماذج المختارة", "🗂️"), Triple(0, "الوكلاء", "🤖"), Triple(2, "المشاريع", "🗂️"),
         Triple(4, "الكود", "💻"), Triple(5, "الملفات", "📄")
     )
     val cloudNav = listOf(Triple(14, "التوجيه والتحليلات", "📊"), Triple(13, "البوابة المحلية", "🌐"), Triple(12, "الموصلات", "🔌"), Triple(6, "الرفع إلى GitHub", "☁️"), Triple(16, "متصفح GitHub", "🌍"), Triple(7, "المحاكي والسحابة", "📱"))
@@ -472,6 +473,7 @@ fun RelayScreen(vm: RelayViewModel) {
                     0 -> AgentsTab(vm) { loginUrl = it }
                     1 -> RunTab(vm)
                     25 -> TeamDashboardTab(vm)
+                    26 -> MediaToolsTab()
                     2 -> ProjectsTab(vm, actions, query, false, { go(1) }) { renameTarget = it }
                     4 -> ProjectsTab(vm, actions, query, true, { go(1) }) { renameTarget = it }
                     5 -> FilesTab(vm, query)

@@ -17,8 +17,8 @@ android {
         // أندرويد 14) أعلى بكثير.
         minSdk = 29
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -118,6 +118,18 @@ dependencies {
     implementation("androidx.credentials:credentials:1.2.2")
     implementation("androidx.credentials:credentials-play-services-auth:1.2.2")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.0")
+
+    // v1.2: Media3 Transformer لأدوات الوسائط (ضغط وتدرج لوني).
+    // الإصدار 1.4.0 — لا يوجد إصدار 1.4.1 من Media3 (مُتحقق من
+    // بيانات Maven في Google: 1.4.0 ثم 1.5.0)؛ minCompileSdk=34
+    // فيناسب compileSdk 35، وminSdk=21 فيناسب minSdk 29.
+    // أسماء صنوف المؤثرات (Brightness/Contrast/HslAdjustment/
+    // RgbAdjustment) وتواقيعها مُتحقق منها بـ javap على الـ AAR
+    // قبل كتابة الكود — ولا يوجد صنف Gamma في هذا الإصدار.
+    // بلا FFmpeg أصلي إطلاقاً.
+    implementation("androidx.media3:media3-transformer:1.4.0")
+    implementation("androidx.media3:media3-effect:1.4.0")
+    implementation("androidx.media3:media3-common:1.4.0")
 
     // من Claude: التشغيل المجدول للمهام في الخلفية (v28): WorkManager
     // ينفّذ مهمة الفريق حتى لو أُغلق التطبيق، ثم ينبّه بالنتيجة.
