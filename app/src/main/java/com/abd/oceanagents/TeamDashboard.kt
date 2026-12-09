@@ -129,7 +129,7 @@ class TeamDashboardState(ctx: Context) {
         roleStore.update(id) {
             it.copy(
                 name = name.trim().take(60), role = role.trim().take(2000),
-                nonGoals = nonGoals.map { n -> n.trim() }.filter { n.isNotEmpty() }.take(20),
+                nonGoals = nonGoals.map { n -> n.trim() }.filter { it.isNotEmpty() }.take(20),
                 expectedOutput = expectedOutput.trim().take(2000),
                 requiredCapability = requiredCapability.trim().take(60),
                 requiresHumanCheckpoint = requiresHumanCheckpoint
