@@ -67,7 +67,7 @@ class TeamDashboardState(ctx: Context) {
         roleCards = roleStore.load()
     }
 
-    fun setNotice(msg: String) { notice = msg }
+    fun showNotice(msg: String) { notice = msg }
 
     fun enqueue(
         type: TaskType, title: String, payload: String, priority: Int,
@@ -200,7 +200,7 @@ fun TeamDashboardTab(vm: RelayViewModel) {
                 state.queue.agentMatchesCapability(a, t.requiredCapability) && BudgetGate.allows(a)
         }
         if (other != null) state.reassignTo(t.id, other.id, other.name)
-        else state.setNotice("لا يوجد وكيل بديل مؤهل لهذه المهمة")
+        else state.showNotice("لا يوجد وكيل بديل مؤهل لهذه المهمة")
     }
 
     // حقول إضافة مهمة
