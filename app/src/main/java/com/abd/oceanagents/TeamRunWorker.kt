@@ -18,6 +18,9 @@ import java.util.UUID
 class TeamRunWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        // فحص العالقين في الطابور عند كل تشغيل مجدول: مهمة بلا نبض
+        // > 120 ثانية تُعلَّم STUCK لتظهر في لوحة التحكم.
+        runCatching { TeamQueueStore(applicationContext).checkStuck() }
         val runId = inputData.getString("runId") ?: return Result.failure()
         val goal = inputData.getString("goal").orEmpty()
         if (goal.isBlank()) return Result.failure()
