@@ -239,7 +239,7 @@ class MainActivity : ComponentActivity() {
                 val refreshTabs: () -> Unit = { tabsRefresh.value++ }
                 val checkTabIp: (TabRecord) -> Unit = { tab ->
                     scope.launch(Dispatchers.IO) {
-                        val ip = IpCheck.fetchForTab(tab) ?: "—"
+                        val ip = IpCheck.fetchForTab(ctx, tab) ?: "—"
                         withContext(Dispatchers.Main) { tabIps = tabIps + (tab.id to ip) }
                     }
                 }
@@ -676,7 +676,15 @@ class MainActivity : ComponentActivity() {
                                     managerScreen = "free-servers"
                                 },
                                 onOpenMysterium = { managerScreen = "mysterium" },
-                                pickWgFile = { wgImportLauncher.launch("*/*") }
+                                pickWgFile = { wgImportLauncher.launch("*/*") },
+                                onOpenUrl = openUrlInTab,
+                                onOpenAdvisor = {
+                                    startActivity(
+                                        Intent(ctx, AgentsActivity::class.java)
+                                            .putExtra("open_dest", 27)
+                                    )
+                                },
+                                onTabsChanged = refreshTabs
                             )
                         }
                     }
@@ -703,6 +711,10 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+
+                    // v1.4: بطاقة اختبار IP لكل تبويب (IP + بلد + نوع)
+                    // مع قائمة تحقق قبل تسجيل الدخول.
+                    IpTestCard(ctx = ctx, scope = scope, tabs = tabs, onOpenUrl = openUrlInTab)
                     }
 
                     // v1.3: نظرة التبويبات — شبكة بعمودين بأسلوب
@@ -1129,6 +1141,22 @@ fun TabEditDialog(
                         )
                         Text("جلب خوادم مجانية")
                     }
+                    // v1.4: إعداد Tailscale الجاهز — يملأ 127.0.0.1:1055
+                    // (خادم SOCKS5 الذي يشغّله tailscaled في Termux).
+                    OutlinedButton(
+                        onClick = {
+                            socksHost = "127.0.0.1"
+                            socksPortText = "1055"
+                            socksUser = ""
+                            socksPass = ""
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(tr("Tailscale"))
+                    }
+                    if (socksHost.trim() == "127.0.0.1" && socksPortText.trim() == "1055") {
+                        TailscaleGuideCard()
+                    }
                     Text(
                         "تحذير: البروكسيات العامة المجانية غير آمنة للجلسات " +
                             "المسجّلة — استخدمها للصفحات العامة فقط.",
@@ -1137,8 +1165,7 @@ fun TabEditDialog(
                 }
                 if (socksUser.isNotBlank()) {
                     Text(
-                        "تنبيه صادق: Gecko لا يدعم مصادقة SOCKS5 — اسم المستخدم " +
-                            "وكلمة المرور سيُحفظان لكنهما لن يُستخدما في v1.",
+                        tr("Gecko لا يدعم مصادقة SOCKS5 مباشرة — لكن التطبيق يمرّرها عبر مرحّل محلي (127.0.0.1) يحقن المصادقة، فتُستخدم فعلاً. أعد تشغيل التبويب بعد الحفظ لتسري."),
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFB26A00)
                     )

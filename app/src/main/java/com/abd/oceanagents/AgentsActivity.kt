@@ -181,6 +181,7 @@ private fun titleFor(dest: Int, current: Project?): String = when (dest) {
     24 -> tr("توليد الصور")
     25 -> tr("لوحة تحكم الفريق")
     26 -> tr("أدوات الوسائط")
+    27 -> tr("مستشار VPN")
     6 -> tr("الرفع إلى GitHub")
     7 -> tr("المحاكي والسحابة")
     else -> tr("الملفات")
@@ -298,7 +299,7 @@ fun DrawerContent(
     val pinned = filtered.filter { it.pinned }
     val recent = filtered.filter { !it.pinned }.take(15)
     val nav = listOf(
-        Triple(8, "المحادثة", "💬"), Triple(1, "التشغيل", "▶️"), Triple(25, "لوحة تحكم الفريق", "📋"), Triple(15, "سير العمل", "🧭"), Triple(17, "النماذج", "✨"), Triple(18, "VPN", "🛡️"), Triple(19, "محطة الاختبار", "🧪"), Triple(20, "Muse4AI", "🎬"), Triple(21, "توليد الفيديو", "🎬"), Triple(26, "أدوات الوسائط", "🎞️"), Triple(24, "توليد الصور", "🖼️"), Triple(22, "المتصفح المجاني", "🌐"), Triple(23, "النماذج المختارة", "🗂️"), Triple(0, "الوكلاء", "🤖"), Triple(2, "المشاريع", "🗂️"),
+        Triple(8, "المحادثة", "💬"), Triple(1, "التشغيل", "▶️"), Triple(25, "لوحة تحكم الفريق", "📋"), Triple(15, "سير العمل", "🧭"), Triple(17, "النماذج", "✨"), Triple(18, "VPN", "🛡️"), Triple(27, "مستشار VPN", "💡"), Triple(19, "محطة الاختبار", "🧪"), Triple(20, "Muse4AI", "🎬"), Triple(21, "توليد الفيديو", "🎬"), Triple(26, "أدوات الوسائط", "🎞️"), Triple(24, "توليد الصور", "🖼️"), Triple(22, "المتصفح المجاني", "🌐"), Triple(23, "النماذج المختارة", "🗂️"), Triple(0, "الوكلاء", "🤖"), Triple(2, "المشاريع", "🗂️"),
         Triple(4, "الكود", "💻"), Triple(5, "الملفات", "📄")
     )
     val cloudNav = listOf(Triple(14, "التوجيه والتحليلات", "📊"), Triple(13, "البوابة المحلية", "🌐"), Triple(12, "الموصلات", "🔌"), Triple(6, "الرفع إلى GitHub", "☁️"), Triple(16, "متصفح GitHub", "🌍"), Triple(7, "المحاكي والسحابة", "📱"))
@@ -386,7 +387,11 @@ fun DrawerContent(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RelayScreen(vm: RelayViewModel) {
-    var dest by remember { mutableIntStateOf(1) } // 0 وكلاء، 1 تشغيل، 2 مشاريع، 3 إعدادات، 4 كود، 5 ملفات
+    val appCtx = LocalContext.current
+    // v1.4: فتح مباشر لوجهة من نشاط آخر (مثل مستشار VPN من مدير
+    // المتصفح عبر open_dest) — وإلا الشاشة الرئيسية (1).
+    val initialDest = remember { (appCtx as? ComponentActivity)?.intent?.getIntExtra("open_dest", 1) ?: 1 }
+    var dest by remember { mutableIntStateOf(initialDest) } // 0 وكلاء، 1 تشغيل، 2 مشاريع، 3 إعدادات، 4 كود، 5 ملفات
     var loginUrl by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<Project?>(null) }
@@ -394,7 +399,6 @@ fun RelayScreen(vm: RelayViewModel) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val actions = rememberProjectActions(vm)
-    val appCtx = LocalContext.current
     val gh = remember { GhConfig(Storage(appCtx)) }
     val backStack = remember { mutableStateListOf<Int>() }
     var lastBack by remember { mutableStateOf(0L) }
@@ -474,6 +478,7 @@ fun RelayScreen(vm: RelayViewModel) {
                     1 -> RunTab(vm)
                     25 -> TeamDashboardTab(vm)
                     26 -> MediaToolsTab()
+                    27 -> VpnAdvisorTab()
                     2 -> ProjectsTab(vm, actions, query, false, { go(1) }) { renameTarget = it }
                     4 -> ProjectsTab(vm, actions, query, true, { go(1) }) { renameTarget = it }
                     5 -> FilesTab(vm, query)
@@ -487,7 +492,7 @@ fun RelayScreen(vm: RelayViewModel) {
                     15 -> WorkflowTab(vm) { go(1) }
                     16 -> GeckoBrowserTab(vm, gh)
                     17 -> ModelsTab(vm, { go(14) }, { go(0) })
-                    18 -> AgentsVpnTab(vm)
+                    18 -> AgentsVpnTab(vm, onOpenAdvisor = { go(27) })
                     19 -> TestStationTab(vm) { go(it) }
                     20 -> Muse4AiTab()
                     21 -> VideoGenTab(vm, onOpenSite = { go(22) })

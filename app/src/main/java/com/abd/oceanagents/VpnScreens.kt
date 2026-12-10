@@ -60,7 +60,11 @@ fun VpnEnginesSection(
     onNeedPermission: (Intent) -> Unit,
     onOpenFreeServers: () -> Unit,
     onOpenMysterium: () -> Unit,
-    pickWgFile: () -> Unit
+    pickWgFile: () -> Unit,
+    // v1.4: فتح رابط في تبويب جديد + مستشار VPN + تحديث التبويبات.
+    onOpenUrl: (String) -> Unit = {},
+    onOpenAdvisor: () -> Unit = {},
+    onTabsChanged: () -> Unit = {}
 ) {
     // تحديث دوري كل ثانيتين لحالة tun2socks (تُكتب من الخدمة
     // في متغيرات متطايرة لا تُعيد التركيب وحدها).
@@ -105,6 +109,13 @@ fun VpnEnginesSection(
             "ويفحصها قبل عرضها — الجلب يدوي فقط بهذا الزر.",
         style = MaterialTheme.typography.bodySmall
     )
+
+    // v1.4: مستشار VPN (dest 27) + بطاقة Webshare المجاني.
+    OutlinedButton(
+        onClick = onOpenAdvisor,
+        modifier = Modifier.fillMaxWidth()
+    ) { Text(tr("مستشار VPN")) }
+    WebshareCard(ctx = ctx, onOpenUrl = onOpenUrl, onTabsChanged = onTabsChanged)
 
     // ---- OpenVPN (موجود) ----
     val ovpnLine = when (VpnController.state) {
@@ -679,7 +690,7 @@ fun MysteriumScreen(ctx: Context, onBack: () -> Unit, onNeedPermission: (Intent)
  * التوصيل: OpenVPN اليدوي عبر VpnController.connectConfig، وWireGuard
  * اليدوي عبر WireGuardEngine (المحرك الرسمي) — لا خدمة وهمية. */
 @Composable
-fun AgentsVpnTab(vm: RelayViewModel) {
+fun AgentsVpnTab(vm: RelayViewModel, onOpenAdvisor: () -> Unit = {}) {
     val ctx = LocalContext.current
     var name by remember { mutableStateOf("") }
     var protocol by remember { mutableStateOf(VpnProtocol.WIREGUARD) }
@@ -746,6 +757,12 @@ fun AgentsVpnTab(vm: RelayViewModel) {
     LaunchedEffect(Unit) { vm.loadGateServers(); vm.refreshPublicIp() }
 
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            // v1.4: مستشار VPN — سؤالان يعطيان الحكم الجاهز.
+            OutlinedButton(onClick = onOpenAdvisor, modifier = Modifier.fillMaxWidth()) {
+                Text(tr("مستشار VPN — أي طريق يناسبك؟"))
+            }
+        }
         item {
             // بطاقة VPNGate: خوادم مجانية بلا حساب + IP متجدد.
             val gateState = VpnController.state

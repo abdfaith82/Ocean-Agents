@@ -155,9 +155,20 @@ open class TabActivity : ComponentActivity() {
         )
 
         // 2) ملف إعدادات GeckoView الخاص بهذه العملية (يُقرأ عند إنشاء المحرك فقط)
+        // v1.4: تبويب SOCKS5 بمصادقة (Webshare مثلاً) يحتاج مرحّلاً
+        // محلياً يحقن المصادقة — Gecko لا يعرفها. يُشغَّل قبل بناء
+        // YAML حتى يُكتب منفذ المرحّل فيه بدل البروكسي البعيد.
+        val runtimeReused = TabRuntime.runtime != null
+        val relayPort = TabRelayManager.ensureRelay(ctx, tab, runtimeReused)
         val cfgFile = File(filesDir, "geckoview-config-tab$tabId.yaml")
         val profileDir = File(filesDir, "gecko-profile-tab$tabId").apply { mkdirs() }
-        cfgFile.writeText(buildYaml(tab, profileDir, opts))
+        cfgFile.writeText(
+            buildYaml(
+                tab, profileDir, opts,
+                proxyHost = if (relayPort != null) "127.0.0.1" else null,
+                proxyPort = relayPort
+            )
+        )
         Log.i("Underwater", "tab $tabId config=${cfgFile.absolutePath} profile=${profileDir.absolutePath}")
 
         // 3) محرك GeckoView خاص بهذه العملية وحدها — إعادة استخدام
@@ -470,7 +481,7 @@ open class TabActivity : ComponentActivity() {
                 val checkIpNow: () -> Unit = {
                     tabIp = "…"
                     Thread {
-                        val ip = IpCheck.fetchForTab(tab) ?: "—"
+                        val ip = IpCheck.fetchForTab(ctx, tab) ?: "—"
                         ctx.runOnUiThread { tabIp = ip }
                     }.start()
                 }
@@ -535,7 +546,7 @@ open class TabActivity : ComponentActivity() {
                 }
                 // IP الخروج الفعلي لهذا التبويب عبر مسار شبكته نفسه
                 LaunchedEffect(tab.id) {
-                    tabIp = withContext(Dispatchers.IO) { IpCheck.fetchForTab(tab) ?: "—" }
+                    tabIp = withContext(Dispatchers.IO) { IpCheck.fetchForTab(ctx, tab) ?: "—" }
                 }
                 // حالة Kill Switch و Tor تُقرأ دورياً من الملف المشترك
                 LaunchedEffect(tab.id) {
@@ -1059,6 +1070,8 @@ open class TabActivity : ComponentActivity() {
     override fun onDestroy() {
         runCatching { session?.close() }
         session = null
+        // v1.4: إيقاف مرحّل التبويب المحلي (إن وُجد) ومسح ملف منفذه.
+        TabRelayManager.stopRelay(this, currentTabId)
         // v1.2: إغلاق المحرك عند تدمير التبويب — كان onDestroy
         // يغلق الجلسة فقط فيبقى المحرك نشطاً في العملية، فيرمي
         // الإنشاء الثاني عند إعادة الفتح وينهار التطبيق. يُمسح
@@ -1080,7 +1093,15 @@ internal fun normalizeUrl(raw: String, engine: String = "duckduckgo"): String {
     return searchUrl(t, engine)
 }
 
-internal fun buildYaml(tab: TabRecord, profileDir: File, opts: FirefoxOptions): String {
+internal fun buildYaml(
+    tab: TabRecord,
+    profileDir: File,
+    opts: FirefoxOptions,
+    /** v1.4: تجاوز المرحّل المحلي لتبويب SOCKS5 بمصادقة —
+     * المضيف/المنفذ الفعليان اللذان يُكتبان في YAML. */
+    proxyHost: String? = null,
+    proxyPort: Int? = null
+): String {
     // تُبنى سطراً بسطر بمسافات صريحة — الاستيفاء داخل """...""" مع
     // trimIndent يكسر مسافات YAML عند إدخال قيمة متعددة الأسطر.
     val lines = mutableListOf(
@@ -1100,9 +1121,13 @@ internal fun buildYaml(tab: TabRecord, profileDir: File, opts: FirefoxOptions): 
             lines += "  network.proxy.socks_remote_dns: true"
         }
         ProxyMode.SOCKS5 -> {
+            // v1.4: تجاوز المرحّل المحلي (مصادقة) عند توفره —
+            // وإلا المضيف/المنفذ المحفوظان في سجل التبويب.
+            val host = proxyHost ?: tab.socksHost
+            val port = proxyPort ?: tab.socksPort
             lines += "  network.proxy.type: 1"
-            lines += "  network.proxy.socks: \"${tab.socksHost}\""
-            lines += "  network.proxy.socks_port: ${tab.socksPort}"
+            lines += "  network.proxy.socks: \"$host\""
+            lines += "  network.proxy.socks_port: $port"
             lines += "  network.proxy.socks_version: 5"
             lines += "  network.proxy.socks_remote_dns: true"
         }

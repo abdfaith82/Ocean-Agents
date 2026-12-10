@@ -38,9 +38,15 @@ import kotlin.coroutines.coroutineContext
  * البعيد — بلا تسريب DNS إلى محلل النظام) و UDP ASSOCIATE
  * (لـ QUIC/DNS-over-UDP؛ إن رفضه البروكسي البعيد يتعطل UDP
  * فقط ويبقى TCP يعمل). مصادقة SOCKS5 الصاعدة (user:pass)
- * مدعومة هنا — بخلاف تفضيلات Gecko التي لا تعرفها. */
+ * مدعومة هنا — بخلاف تفضيلات Gecko التي لا تعرفها.
+ *
+ * خدمة VPN اختيارية (v1.4 — مرحّل التبويب): عند null لا
+ * يوجد TUN لتجنّبه، فالمقابس الصاعدة تخرج مباشرة (وإن كان
+ * نفق tun2socks يعمل تمرّ عبره دون حماية — بلا حلقة، لأن
+ * الحلقة الوحيدة الممكنة هي اتصال hev بمرحّله نفسه، وهذا
+ * المرحّل لا يتصل به hev أبداً). */
 class LocalSocksRelay(
-    private val service: VpnService,
+    private val service: VpnService?,
     private val upstreamHost: String,
     private val upstreamPort: Int,
     private val upstreamUser: String,
@@ -400,10 +406,12 @@ class LocalSocksRelay(
     }
 
     /** حماية مقبس TCP: إن فشل protect() اربطه بالشبكة النشطة
-     * (يمنع الحلقة أيضاً) وبلّغ عن البديل. */
+     * (يمنع الحلقة أيضاً) وبلّغ عن البديل. بلا خدمة (مرحّل
+     * تبويب) لا يوجد TUN أصلاً فيرجع true مباشرة. */
     private fun protectSocket(s: Socket): Boolean {
+        val svc = service ?: return true
         return try {
-            if (service.protect(s)) return true
+            if (svc.protect(s)) return true
             fallbackBind(s)
         } catch (e: Exception) {
             fallbackBind(s)
@@ -411,8 +419,9 @@ class LocalSocksRelay(
     }
 
     private fun protectDatagram(s: DatagramSocket): Boolean {
+        val svc = service ?: return true
         return try {
-            if (service.protect(s)) return true
+            if (svc.protect(s)) return true
             fallbackBindDatagram(s)
         } catch (e: Exception) {
             fallbackBindDatagram(s)
@@ -420,8 +429,9 @@ class LocalSocksRelay(
     }
 
     private fun fallbackBind(s: Socket): Boolean {
+        val svc = service ?: return false
         return try {
-            val cm = service.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val cm = svc.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val net = cm.activeNetwork ?: return false
             net.bindSocket(s)
             onProtectionFallback()
@@ -432,8 +442,9 @@ class LocalSocksRelay(
     }
 
     private fun fallbackBindDatagram(s: DatagramSocket): Boolean {
+        val svc = service ?: return false
         return try {
-            val cm = service.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val cm = svc.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val net = cm.activeNetwork ?: return false
             net.bindSocket(s)
             onProtectionFallback()
