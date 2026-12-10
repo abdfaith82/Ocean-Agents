@@ -109,7 +109,8 @@ fun SettingsSystemRow(
 fun FirefoxSettingsScreen(
     ctx: Context,
     onBack: () -> Unit,
-    onSaved: (AppSettings) -> Unit
+    onSaved: (AppSettings) -> Unit,
+    onOpenPasswords: () -> Unit = {}
 ) {
     var settings by remember { mutableStateOf(AppSettings.load(ctx)) }
     // v1.7: عدّاد إعادة الفحص الذاتي (بلا استدعاء @Composable داخل
@@ -238,13 +239,30 @@ fun FirefoxSettingsScreen(
         }
         if (showSection("كلمات المرور")) {
         FirefoxSectionHeader("كلمات المرور", Icons.Filled.Key)
-        SettingsSystemRow(
-            "كلمات المرور",
-            "Underwater لا يخزّن كلمات مرور أبداً. تُدار كلمات " +
-                "المرور من الملء التلقائي للنظام (مدير كلمات مرور " +
-                "الهاتف) — والصف يفتح شاشته.",
-            ctx
-        )
+        Column(
+            Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text("مدير كلمات المرور المدمج", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "حفظ وملء تلقائي داخل تبويبات المتصفح — مشفّر بـ " +
+                    "AndroidKeyStore على جهازك فقط، بلا مزامنة.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(onClick = onOpenPasswords) { Text("فتح مدير كلمات المرور") }
+            Text(
+                "أو أدرها من الملء التلقائي للنظام (مدير كلمات " +
+                    "مرور الهاتف) — يفتح شاشة النظام.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(onClick = {
+                runCatching {
+                    ctx.startActivity(Intent(AUTOFILL_SETTINGS_ACTION))
+                }
+            }) { Text("فتح إعدادات الملء التلقائي في النظام") }
+        }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
@@ -333,14 +351,17 @@ fun FirefoxSettingsScreen(
 
         Text(
             "غير مشمول — بصراحة: لا حساب فايرفوكس ولا مزامنة " +
-                "(Sync)، ولا متجر إضافات (التثبيت من ملف ‎.xpi " +
-                "موقَّع فقط، لكل تبويب على حدة — v1.7)، ولا ترجمات " +
-                "ولا ملخصات صفحات مدمجة (ميزات ذكاء اصطناعي في " +
-                "تطبيق فايرفوكس نفسه وليست في محرك GeckoView)، " +
-                "ولا تخزين كلمات مرور داخل المتصفح (الملء التلقائي " +
-                "للنظام فقط). بطاقات التبويبات تعرض لقطة حية " +
-                "مصغّرة عند توفرها (v1.7 — تُلتقط عند مغادرة " +
-                "التبويب)، وإلا تعرض العنوان والرابط والشارات.",
+                "(Sync) — حساب Mozilla غير متاح لتطبيقات الطرف " +
+                "الثالث، والبديل هو النسخ الاحتياطي المحلي. ولا " +
+                "ترجمة داخل المحرك ولا ملخصات صفحات مدمجة " +
+                "(ميزات في تطبيق فايرفوكس نفسه وليست في محرك " +
+                "GeckoView). أما متجر الإضافات فموجود (سوق " +
+                "فايرفوكس + تثبيت ‎.xpi)، ومدير كلمات المرور " +
+                "مدمج (v1.3)، وعرض فايرفوكس وقائمة القراءة " +
+                "موجودان في «المكتبة». بطاقات التبويبات تعرض " +
+                "لقطة حية مصغّرة عند توفرها (v1.7 — تُلتقط عند " +
+                "مغادرة التبويب)، وإلا تعرض العنوان والرابط " +
+                "والشارات.",
             style = MaterialTheme.typography.bodySmall
         )
     }
@@ -370,14 +391,20 @@ internal fun runSelfCheck(ctx: Context): List<Pair<String, String>> {
     return out
 }
 
-/** شاشة السجل: الأحدث أولاً، نقرة تفتح الرابط في تبويب. */
-@androidx.compose.runtime.Composable
+/** شاشة السجل: بحث + الأحدث أولاً، نقرة تفتح الرابط في تبويب، وحذف لكل إدخال. */
+@Composable
 fun HistoryScreen(
     ctx: Context,
     onBack: () -> Unit,
     onOpenUrl: (String) -> Unit
 ) {
     var entries by remember { mutableStateOf(HistoryStore.load(ctx)) }
+    var query by remember { mutableStateOf("") }
+    val shown = entries.filter { entry ->
+        query.isBlank() ||
+            entry.title.contains(query, ignoreCase = true) ||
+            entry.url.contains(query, ignoreCase = true)
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -387,63 +414,29 @@ fun HistoryScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("السجل", style = MaterialTheme.typography.headlineMedium)
+            Text(tr("السجل"), style = MaterialTheme.typography.headlineMedium)
             IconButton(onClick = onBack) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = "رجوع")
+                Icon(Icons.Filled.ArrowBack, contentDescription = tr("رجوع"))
             }
         }
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text(tr("بحث في السجل")) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            shape = RoundedCornerShape(24.dp)
+        )
         OutlinedButton(onClick = {
             HistoryStore.clear(ctx)
             entries = mutableListOf()
-        }) { Text("مسح السجل") }
+        }) { Text(tr("مسح السجل")) }
         if (entries.isEmpty()) {
-            Text("لا توجد زيارات مسجلة بعد.", style = MaterialTheme.typography.bodyMedium)
+            Text(tr("لا توجد زيارات مسجلة بعد."), style = MaterialTheme.typography.bodyMedium)
+        } else if (shown.isEmpty()) {
+            Text(tr("لا نتائج مطابقة لبحثك."), style = MaterialTheme.typography.bodyMedium)
         }
-        entries.forEach { e ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(
-                    Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(e.title, style = MaterialTheme.typography.titleMedium)
-                    Text(e.url, style = MaterialTheme.typography.bodySmall)
-                    Text(formatTime(e.time), style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick = { onOpenUrl(e.url) }) { Text("فتح") }
-                }
-            }
-        }
-    }
-}
-
-/** شاشة الإشارات المرجعية: نقرة تفتح، وزر حذف لكل إشارة. */
-@androidx.compose.runtime.Composable
-fun BookmarksScreen(
-    ctx: Context,
-    onBack: () -> Unit,
-    onOpenUrl: (String) -> Unit
-) {
-    var entries by remember { mutableStateOf(BookmarkStore.load(ctx)) }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("الإشارات المرجعية", style = MaterialTheme.typography.headlineMedium)
-            IconButton(onClick = onBack) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = "رجوع")
-            }
-        }
-        if (entries.isEmpty()) {
-            Text(
-                "لا توجد إشارات بعد — احفظ صفحة من قائمة ⋮ داخل أي تبويب.",
-                style = MaterialTheme.typography.bodyMedium
-            )
-        }
-        entries.forEach { e ->
+        shown.forEach { e ->
             Card(Modifier.fillMaxWidth()) {
                 Column(
                     Modifier.padding(12.dp),
@@ -453,11 +446,11 @@ fun BookmarksScreen(
                     Text(e.url, style = MaterialTheme.typography.bodySmall)
                     Text(formatTime(e.time), style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onOpenUrl(e.url) }) { Text("فتح") }
+                        OutlinedButton(onClick = { onOpenUrl(e.url) }) { Text(tr("فتح")) }
                         OutlinedButton(onClick = {
-                            BookmarkStore.remove(ctx, e.url)
-                            entries = BookmarkStore.load(ctx)
-                        }) { Text("حذف") }
+                            HistoryStore.remove(ctx, e.url)
+                            entries = HistoryStore.load(ctx)
+                        }) { Text(tr("حذف")) }
                     }
                 }
             }
@@ -465,13 +458,20 @@ fun BookmarksScreen(
     }
 }
 
-/** شاشة التنزيلات: سجل التنزيلات المسجلة + فتح تطبيق التنزيلات. */
-@androidx.compose.runtime.Composable
-fun DownloadsScreen(
+/** شاشة الإشارات المرجعية: بحث + نقرة تفتح، وزر حذف لكل إشارة. */
+@Composable
+fun BookmarksScreen(
     ctx: Context,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenUrl: (String) -> Unit
 ) {
-    val entries = remember { DownloadStore.load(ctx) }
+    var entries by remember { mutableStateOf(BookmarkStore.load(ctx)) }
+    var query by remember { mutableStateOf("") }
+    val shown = entries.filter { entry ->
+        query.isBlank() ||
+            entry.title.contains(query, ignoreCase = true) ||
+            entry.url.contains(query, ignoreCase = true)
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -481,27 +481,100 @@ fun DownloadsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("التنزيلات", style = MaterialTheme.typography.headlineMedium)
+            Text(tr("الإشارات المرجعية"), style = MaterialTheme.typography.headlineMedium)
             IconButton(onClick = onBack) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = "رجوع")
+                Icon(Icons.Filled.ArrowBack, contentDescription = tr("رجوع"))
+            }
+        }
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text(tr("بحث في الإشارات")) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            shape = RoundedCornerShape(24.dp)
+        )
+        if (entries.isEmpty()) {
+            Text(
+                tr("لا توجد إشارات بعد — احفظ صفحة من قائمة ⋮ داخل أي تبويب."),
+                style = MaterialTheme.typography.bodyMedium
+            )
+        } else if (shown.isEmpty()) {
+            Text(tr("لا نتائج مطابقة لبحثك."), style = MaterialTheme.typography.bodyMedium)
+        }
+        shown.forEach { e ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(e.title, style = MaterialTheme.typography.titleMedium)
+                    Text(e.url, style = MaterialTheme.typography.bodySmall)
+                    Text(formatTime(e.time), style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { onOpenUrl(e.url) }) { Text(tr("فتح")) }
+                        OutlinedButton(onClick = {
+                            BookmarkStore.remove(ctx, e.url)
+                            entries = BookmarkStore.load(ctx)
+                        }) { Text(tr("حذف")) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** شاشة التنزيلات: بحث + سجل التنزيلات المسجلة + فتح الملف
+ * من مخزنه + حذف الإدخال من السجل + فتح تطبيق التنزيلات. */
+@Composable
+fun DownloadsScreen(
+    ctx: Context,
+    onBack: () -> Unit
+) {
+    var entries by remember { mutableStateOf(DownloadStore.load(ctx)) }
+    var query by remember { mutableStateOf("") }
+    val shown = entries.filter { entry ->
+        query.isBlank() ||
+            entry.name.contains(query, ignoreCase = true) ||
+            entry.url.contains(query, ignoreCase = true)
+    }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(tr("التنزيلات"), style = MaterialTheme.typography.headlineMedium)
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = tr("رجوع"))
             }
         }
         Text(
-            "الملفات التي نُزّلت عبر بروكسي التبويب تظهر هنا. " +
-                "إن فشل تمرير الملف عبر التبويب، يعيد مدير تنزيلات " +
-                "النظام جلبه عبر شبكة النظام (لا عبر بروكسي التبويب) " +
-                "— وتُذكر طريقة كل تنزيل أدناه.",
+            tr("الملفات التي نُزّلت عبر بروكسي التبويب تظهر هنا. إن فشل تمرير الملف عبر التبويب، يعيد مدير تنزيلات النظام جلبه عبر شبكة النظام (لا عبر بروكسي التبويب) — وتُذكر طريقة كل تنزيل أدناه."),
             style = MaterialTheme.typography.bodySmall
+        )
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text(tr("بحث في التنزيلات")) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            shape = RoundedCornerShape(24.dp)
         )
         OutlinedButton(onClick = {
             runCatching {
                 ctx.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
             }
-        }) { Text("فتح تطبيق التنزيلات في النظام") }
+        }) { Text(tr("فتح تطبيق التنزيلات في النظام")) }
         if (entries.isEmpty()) {
-            Text("لا توجد تنزيلات مسجلة بعد.", style = MaterialTheme.typography.bodyMedium)
+            Text(tr("لا توجد تنزيلات مسجلة بعد."), style = MaterialTheme.typography.bodyMedium)
+        } else if (shown.isEmpty()) {
+            Text(tr("لا نتائج مطابقة لبحثك."), style = MaterialTheme.typography.bodyMedium)
         }
-        entries.forEach { e ->
+        shown.forEach { e ->
             Card(Modifier.fillMaxWidth()) {
                 Column(
                     Modifier.padding(12.dp),
@@ -511,10 +584,30 @@ fun DownloadsScreen(
                     Text(e.url, style = MaterialTheme.typography.bodySmall)
                     Text(
                         "${formatBytes(e.sizeBytes)} • ${formatTime(e.time)} • " +
-                            if (e.via == "streamed") "عبر بروكسي التبويب"
-                            else "عبر مدير تنزيلات النظام",
+                            if (e.via == "streamed") tr("عبر بروكسي التبويب")
+                            else tr("عبر مدير تنزيلات النظام"),
                         style = MaterialTheme.typography.bodySmall
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (e.uriString.isNotBlank()) {
+                            OutlinedButton(onClick = {
+                                runCatching {
+                                    val view = Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(
+                                            android.net.Uri.parse(e.uriString),
+                                            mimeTypeForName(e.name)
+                                        )
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    ctx.startActivity(view)
+                                }
+                            }) { Text(tr("فتح الملف")) }
+                        }
+                        OutlinedButton(onClick = {
+                            DownloadStore.remove(ctx, e.uriString, e.name, e.time)
+                            entries = DownloadStore.load(ctx)
+                        }) { Text(tr("حذف من السجل")) }
+                    }
                 }
             }
         }

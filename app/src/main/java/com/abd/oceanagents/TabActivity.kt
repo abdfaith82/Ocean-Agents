@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ChromeReaderMode
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,6 +68,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -377,17 +381,26 @@ open class TabActivity : ComponentActivity() {
             ) {
                 if (url != null) {
                     currentUrl = url
-                    tab.url = url
-                    TabStore.update(ctx, tab)
-                    // v1.3: سجل التصفح (يتجاهل التكرار المتتالي
-                    // لنفس الرابط داخل السجل نفسه).
-                    HistoryStore.record(ctx, currentTitle, url)
+                    // v1.3: صفحات about: (ومنها وضع القراءة
+                    // about:reader) لا تُحفظ في سجل التبويب ولا
+                    // في سجل التصفح — يبقى رابط الصفحة الأصلية.
+                    if (!url.startsWith("about:")) {
+                        tab.url = url
+                        TabStore.update(ctx, tab)
+                        // v1.3: سجل التصفح (يتجاهل التكرار المتتالي
+                        // لنفس الرابط داخل السجل نفسه).
+                        HistoryStore.record(ctx, currentTitle, url)
+                    }
                 }
             }
 
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) { canBack = canGoBack }
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) { canFwd = canGoForward }
         }
+        // v1.3: مدير كلمات المرور المدمج — مندوب طلبات
+        // Gecko للحفظ والملء (يعرض حواراته داخل تركيب
+        // TabActivity عبر LoginPromptUi).
+        s.promptDelegate = LoginPromptDelegate(ctx) { currentUrl }
         s.open(runtime)
         s.loadUri(tab.url)
 
@@ -424,6 +437,26 @@ open class TabActivity : ComponentActivity() {
                     val target = normalizeUrl(raw, AppSettings.load(ctx).searchEngine)
                     addressText = target
                     s.loadUri(target)
+                }
+                // وضع القراءة السريع (v1.3): about:reader مدعوم
+                // في المحرك نفسه (مُتحقق من libxul.so) — يحوّل
+                // الصفحة الحالية إلى نسخة قراءة نظيفة ويعود منها.
+                val toggleReader: () -> Unit = {
+                    if (currentUrl.startsWith("about:reader?url=")) {
+                        val encoded = currentUrl.substringAfter("about:reader?url=")
+                        val original = runCatching {
+                            java.net.URLDecoder.decode(encoded, "UTF-8")
+                        }.getOrDefault(encoded)
+                        goToUrl(original)
+                    } else if (currentUrl.startsWith("http://") || currentUrl.startsWith("https://")) {
+                        s.loadUri("about:reader?url=" + java.net.URLEncoder.encode(currentUrl, "UTF-8"))
+                    }
+                }
+                // v1.3: حوارات مدير كلمات المرور — تُرفَق بهذا
+                // التركيب فقط، فتُرفَض طلبات Gecko خارجه.
+                DisposableEffect(Unit) {
+                    LoginPromptUi.attached = true
+                    onDispose { LoginPromptUi.attached = false }
                 }
                 // v1.4: إعادة التشغيل وفحص IP كدالتين — تُستخدمان من
                 // شريط الحالة ومن قائمة ⋮ (لا نسختين من المنطق).
@@ -577,6 +610,16 @@ open class TabActivity : ComponentActivity() {
                             }) {
                                 Icon(Icons.Filled.StarBorder, contentDescription = "حفظ في الإشارات")
                             }
+                            IconButton(
+                                onClick = { toggleReader() },
+                                enabled = currentUrl.startsWith("http") || currentUrl.startsWith("about:reader")
+                            ) {
+                                Icon(
+                                    Icons.Filled.ChromeReaderMode,
+                                    contentDescription = "وضع القراءة",
+                                    tint = if (currentUrl.startsWith("about:reader")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                             IconButton(onClick = {
                                 startActivity(
                                     Intent(ctx, MainActivity::class.java)
@@ -610,7 +653,7 @@ open class TabActivity : ComponentActivity() {
                             Text(
                                 vpnBadge,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (shared.vpnStatus == "connected") Color(0xFF2E7D32) else Color(0xFFB26A00),
+                                color = if (shared.vpnStatus == "connected") Brand.GreenDark else Brand.Amber,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                             )
                         }
@@ -618,7 +661,7 @@ open class TabActivity : ComponentActivity() {
                             Text(
                                 "Tor غير مشغّل — شغّله من الشاشة الرئيسية حتى يعمل هذا التبويب.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFB26A00),
+                                color = Brand.Amber,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             )
                         }
@@ -821,9 +864,28 @@ open class TabActivity : ComponentActivity() {
                                     )
                                     FirefoxMenuRow(
                                         icon = Icons.Filled.Search,
-                                        title = "البحث في الصفحة",
+                                        title = tr("البحث في الصفحة"),
                                         subtitle = null,
                                         onClick = { findActive = true; showMenu = false },
+                                        trailing = { Icon(Icons.Filled.ChevronRight, contentDescription = null) }
+                                    )
+                                    FirefoxMenuRow(
+                                        icon = Icons.Filled.Tab,
+                                        title = tr("عرض فايرفوكس"),
+                                        subtitle = tr("التبويبات المفتوحة والمغلقة وآخر السجل"),
+                                        onClick = { openManagerScreen("firefox-view") },
+                                        trailing = { Icon(Icons.Filled.ChevronRight, contentDescription = null) }
+                                    )
+                                    FirefoxMenuRow(
+                                        icon = Icons.Filled.LibraryBooks,
+                                        title = tr("حفظ في قائمة القراءة"),
+                                        subtitle = null,
+                                        onClick = {
+                                            val added = ReadingListStore.add(ctx, currentTitle, currentUrl)
+                                            bookmarkNotice = if (added) tr("تم حفظ الصفحة في قائمة القراءة.")
+                                            else tr("الصفحة محفوظة مسبقاً في قائمة القراءة.")
+                                            showMenu = false
+                                        },
                                         trailing = { Icon(Icons.Filled.ChevronRight, contentDescription = null) }
                                     )
                                     FirefoxMenuRow(
@@ -864,12 +926,7 @@ open class TabActivity : ComponentActivity() {
                                         FirefoxMenuAction(Icons.Filled.History, "السجل", true) { openManagerScreen("history") }
                                         FirefoxMenuAction(Icons.Filled.Star, "الإشارات", true) { openManagerScreen("bookmarks") }
                                         FirefoxMenuAction(Icons.Filled.Download, "التنزيلات", true) { openManagerScreen("downloads") }
-                                        FirefoxMenuAction(Icons.Filled.Key, "كلمات المرور", true) {
-                                            runCatching {
-                                                startActivity(Intent(AUTOFILL_SETTINGS_ACTION))
-                                            }
-                                            showMenu = false
-                                        }
+                                        FirefoxMenuAction(Icons.Filled.Key, "كلمات المرور", true) { openManagerScreen("passwords") }
                                     }
                                     // v1.4: صف "المزيد" — يفتح الملاحظات الصادقة
                                     // (كلمات المرور من النظام، لا تخزين داخل التطبيق).
@@ -882,8 +939,7 @@ open class TabActivity : ComponentActivity() {
                                     )
                                     if (moreExpanded) {
                                         Text(
-                                            "كلمات المرور تُدار من الملء التلقائي للنظام — " +
-                                                "Underwater لا يخزّن كلمة مرور أبداً.",
+                                            tr("كلمات المرور تُحفظ وتُملأ من مدير كلمات المرور المدمج (مشفّرة على جهازك) — أو من الملء التلقائي للنظام من الإعدادات."),
                                             style = MaterialTheme.typography.bodySmall
                                         )
                                     }
@@ -915,6 +971,8 @@ open class TabActivity : ComponentActivity() {
                     }
                     // v1.9: شاشة المتجر لم تعد طبقة ملء شاشة هنا —
                     // تُرسم داخل عمود التبويب تحت الشريط (أعلاه).
+                    // v1.3: حوارات حفظ/ملء كلمات المرور.
+                    LoginPromptDialogs()
                     // v1.7: حوار تأكيد تثبيت إضافة — يُكمل نتيجة
                     // Gecko عند إجابة المستخدم (سماح/رفض)؛ إغلاق
                     // الحوار نفسه رفض أيضاً حتى لا يعلق التثبيت.

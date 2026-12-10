@@ -11,8 +11,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
-/** هوية بصرية ثابتة: أخضر هادئ، أسطح رمادية فاتحة، زوايا مستديرة، وخطوط عناوين أثقل. */
+/** هوية بصرية ثابتة: أخضر هادئ، أسطح رمادية فاتحة، زوايا مستديرة، وخطوط عناوين أثقل.
+ *
+ * نظام التصميم الواحد (v1.3 — مصدر الحقيقة الوحيد للألوان
+ * والخطوط والزوايا): كانت هناك لوحتان متوازيتان — Brand
+ * الخضراء هنا ولوحة فايرفوكس الزرقاء/البنفسجية في
+ * FirefoxTheme.kt — فتوحّدتا هنا. FirefoxTheme.kt الآن
+ * غلاف رقيق يفوّض إلى AppTheme، وأسماء FirefoxColors
+ * أسماء مستعارة لهذه اللوحة نفسها. */
 object Brand {
     val Green = Color(0xFF10B981)
     val GreenDark = Color(0xFF0B8A60)
@@ -54,16 +62,29 @@ private val AppShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-@Composable
-fun AppTheme(dark: Boolean, content: @Composable () -> Unit) {
+/** أنماط النص الموحّدة: أحجام فايرفوكس (عناوين 16sp
+ * متوسطة، نص 14sp) مع عناوين أثقل من Brand — مضروبة في
+ * مقياس نص المدير (إعداد إمكانية الوصول) عند تمريره. */
+fun oceanTypography(scale: Float): Typography {
     val base = Typography()
-    val typo = base.copy(
-        headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-        titleLarge = base.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-        titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        titleSmall = base.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+    return Typography(
+        headlineMedium = base.headlineMedium.copy(fontSize = 22.sp * scale, fontWeight = FontWeight.SemiBold),
+        headlineSmall = base.headlineSmall.copy(fontSize = 18.sp * scale, fontWeight = FontWeight.SemiBold),
+        titleLarge = base.titleLarge.copy(fontSize = 18.sp * scale, fontWeight = FontWeight.SemiBold),
+        titleMedium = base.titleMedium.copy(fontSize = 16.sp * scale, fontWeight = FontWeight.SemiBold),
+        titleSmall = base.titleSmall.copy(fontSize = 15.sp * scale, fontWeight = FontWeight.SemiBold),
+        bodyLarge = base.bodyLarge.copy(fontSize = 15.sp * scale),
+        bodyMedium = base.bodyMedium.copy(fontSize = 14.sp * scale),
+        bodySmall = base.bodySmall.copy(fontSize = 13.sp * scale),
+        labelLarge = base.labelLarge.copy(fontSize = 14.sp * scale, fontWeight = FontWeight.Medium),
+        labelMedium = base.labelMedium.copy(fontSize = 13.sp * scale),
+        labelSmall = base.labelSmall.copy(fontSize = 12.sp * scale)
     )
-    MaterialTheme(colorScheme = if (dark) DarkColors else LightColors, shapes = AppShapes, typography = typo, content = content)
+}
+
+@Composable
+fun AppTheme(dark: Boolean, textScale: Float = 1f, content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = if (dark) DarkColors else LightColors, shapes = AppShapes, typography = oceanTypography(textScale), content = content)
 }
 
 /** بطاقة مسطّحة بخلفية رمادية فاتحة وحد رفيع، بديلة عن Card الافتراضية. */

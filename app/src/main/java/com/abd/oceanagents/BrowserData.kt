@@ -184,6 +184,11 @@ object HistoryStore {
     fun clear(ctx: Context) {
         runCatching { File(ctx.filesDir, FILE).delete() }
     }
+
+    /** يحذف إدخالاً واحداً من السجل. */
+    fun remove(ctx: Context, url: String) {
+        save(ctx, load(ctx).filter { it.url != url })
+    }
 }
 
 data class DownloadRecord(
@@ -237,6 +242,130 @@ object DownloadStore {
             list.take(200).forEach { arr.put(it.toJson()) }
             File(ctx.filesDir, FILE).writeText(arr.toString())
         }
+    }
+
+    /** يحذف إدخالاً من السجل (يطابق uriString، وإلا الاسم + الوقت). */
+    fun remove(ctx: Context, uriString: String, name: String, time: Long) {
+        val list = load(ctx).filterNot { e ->
+            (uriString.isNotEmpty() && e.uriString == uriString) ||
+                (e.name == name && e.time == time)
+        }
+        runCatching {
+            val arr = JSONArray()
+            list.forEach { arr.put(it.toJson()) }
+            File(ctx.filesDir, FILE).writeText(arr.toString())
+        }
+    }
+}
+
+data class ClosedTabRecord(val title: String, val url: String, val time: Long) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("title", title)
+        put("url", url)
+        put("time", time)
+    }
+}
+
+fun closedTabFromJson(o: JSONObject): ClosedTabRecord = ClosedTabRecord(
+    title = o.optString("title", ""),
+    url = o.optString("url", ""),
+    time = o.optLong("time", 0L)
+)
+
+/** التبويبات المغلقة مؤخراً (v1.3 — لشاشة «عرض فايرفوكس»):
+ * تُسجَّل فقط عند حذف تبويب من حوار الحذف في المدير، بحد
+ * أقصى 20 إدخالاً. إغلاق كل التبويبات عند الخروج (خيار
+ * الإعدادات) لا يُسجَّل — يُمسح السجل عند بدء التشغيل. */
+object ClosedTabStore {
+    private const val FILE = "closed-tabs.json"
+    const val MAX_ENTRIES = 20
+
+    fun load(ctx: Context): MutableList<ClosedTabRecord> {
+        val f = File(ctx.filesDir, FILE)
+        if (!f.exists()) return mutableListOf()
+        return runCatching {
+            val arr = JSONArray(f.readText())
+            val out = mutableListOf<ClosedTabRecord>()
+            for (i in 0 until arr.length()) out += closedTabFromJson(arr.getJSONObject(i))
+            out
+        }.getOrDefault(mutableListOf())
+    }
+
+    fun save(ctx: Context, list: List<ClosedTabRecord>) {
+        runCatching {
+            val arr = JSONArray()
+            list.forEach { arr.put(it.toJson()) }
+            File(ctx.filesDir, FILE).writeText(arr.toString())
+        }
+    }
+
+    fun record(ctx: Context, title: String, url: String) {
+        if (url.isBlank()) return
+        val list = load(ctx)
+        list.add(0, ClosedTabRecord(title.ifBlank { url }, url, System.currentTimeMillis()))
+        save(ctx, list.take(MAX_ENTRIES))
+    }
+
+    fun remove(ctx: Context, url: String, time: Long) {
+        save(ctx, load(ctx).filterNot { it.url == url && it.time == time })
+    }
+
+    fun clear(ctx: Context) {
+        runCatching { File(ctx.filesDir, FILE).delete() }
+    }
+}
+
+data class ReadingRecord(val title: String, val url: String, val time: Long) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("title", title)
+        put("url", url)
+        put("time", time)
+    }
+}
+
+fun readingFromJson(o: JSONObject): ReadingRecord = ReadingRecord(
+    title = o.optString("title", ""),
+    url = o.optString("url", ""),
+    time = o.optLong("time", 0L)
+)
+
+/** قائمة القراءة (v1.3 — بديل Pocket المحلي): صفحات محفوظة
+ * لقراءتها لاحقاً (عنوان + رابط + وقت)، في ملف JSON واحد
+ * على نمط BookmarkStore. لا حساب ولا مزامنة — محلية فقط. */
+object ReadingListStore {
+    private const val FILE = "reading-list.json"
+
+    fun load(ctx: Context): MutableList<ReadingRecord> {
+        val f = File(ctx.filesDir, FILE)
+        if (!f.exists()) return mutableListOf()
+        return runCatching {
+            val arr = JSONArray(f.readText())
+            val out = mutableListOf<ReadingRecord>()
+            for (i in 0 until arr.length()) out += readingFromJson(arr.getJSONObject(i))
+            out
+        }.getOrDefault(mutableListOf())
+    }
+
+    fun save(ctx: Context, list: List<ReadingRecord>) {
+        runCatching {
+            val arr = JSONArray()
+            list.forEach { arr.put(it.toJson()) }
+            File(ctx.filesDir, FILE).writeText(arr.toString())
+        }
+    }
+
+    /** يضيف الصفحة إن لم تكن موجودة بنفس الرابط؛ يعيد false إن كانت موجودة. */
+    fun add(ctx: Context, title: String, url: String): Boolean {
+        if (url.isBlank()) return false
+        val list = load(ctx)
+        if (list.any { it.url == url }) return false
+        list.add(0, ReadingRecord(title.ifBlank { url }, url, System.currentTimeMillis()))
+        save(ctx, list)
+        return true
+    }
+
+    fun remove(ctx: Context, url: String) {
+        save(ctx, load(ctx).filter { it.url != url })
     }
 }
 

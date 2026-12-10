@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -344,6 +345,9 @@ fun FreeServersScreen(
     onBack: () -> Unit,
     onNeedPermission: (Intent) -> Unit
 ) {
+    // عرض النتائج المخزّنة فوراً عند فتح الشاشة (v1.3) —
+    // لا شاشة فارغة أثناء الجلب.
+    LaunchedEffect(Unit) { FreeServers.showCached(ctx) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -363,35 +367,94 @@ fun FreeServersScreen(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(24.dp)
                 )
-                Text("خوادم مجانية", style = MaterialTheme.typography.titleLarge)
+                Text(tr("خوادم مجانية"), style = MaterialTheme.typography.titleLarge)
             }
-            OutlinedButton(onClick = onBack) { Text("رجوع") }
+            OutlinedButton(onClick = onBack) { Text(tr("رجوع")) }
         }
         val result = FreeServers.lastResult
         val loading = FreeServers.loading
+        val progress = FreeServers.fetchProgress
         if (loading) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CircularProgressIndicator()
-                Text("جارٍ الجلب والفحص… قد يستغرق دقيقة.")
+            // تقدّم حي (v1.3): حالة كل مصدر + عدد المفحوصين
+            // والعاملين + زر إلغاء يوقف الجلب فعلاً.
+            SoftCard {
+                Column(
+                    Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator()
+                        Text(
+                            when (progress.phase) {
+                                "checking" -> trf(
+                                    "جارٍ فحص المرشحين… فُحص %s من %s — وجدت %s عاملة",
+                                    progress.checked, progress.totalCandidates, progress.working
+                                )
+                                "fetching" -> tr("جارٍ جلب قوائم المصادر…")
+                                else -> tr("جارٍ الجلب والفحص…")
+                            },
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = {
+                            if (progress.totalCandidates > 0) {
+                                progress.checked.toFloat() / progress.totalCandidates.toFloat()
+                            } else 0f
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    progress.sources.forEach { (source, state) ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(source, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                when {
+                                    state == "fetching" -> tr("جارٍ الجلب…")
+                                    state == "failed" -> tr("فشل الجلب")
+                                    state.startsWith("done:") -> trf(
+                                        "وصل %s مرشحاً",
+                                        state.removePrefix("done:")
+                                    )
+                                    else -> state
+                                },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { FreeServers.cancelFetch() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(tr("إلغاء الجلب")) }
+                }
             }
         }
         if (FreeServers.lastError.isNotEmpty()) {
             Text(FreeServers.lastError, style = MaterialTheme.typography.bodyMedium)
         }
         if (result != null) {
-            Text("آخر تحديث: ${result.fetchedAtText()}", style = MaterialTheme.typography.bodyMedium)
+            Text(trf("آخر تحديث: %s", result.fetchedAtText()), style = MaterialTheme.typography.bodyMedium)
             Text(
-                "فُحص ${result.checkedCount} بروكسي SOCKS5 — عمل منها ${result.workingCount}.",
+                trf(
+                    "فُحص %s بروكسي SOCKS5 — عمل منها %s.",
+                    result.checkedCount, result.workingCount
+                ),
                 style = MaterialTheme.typography.bodyMedium
             )
             if (result.sourceCounts.isNotEmpty()) {
                 Text(
-                    "المصادر: " + result.sourceCounts.entries.joinToString(" • ") { "${it.key} ${it.value}" },
+                    tr("المصادر: ") + result.sourceCounts.entries.joinToString(" • ") { "${it.key} ${it.value}" },
                     style = MaterialTheme.typography.bodySmall
                 )
                 if (result.passedBySource.isNotEmpty()) {
                     Text(
-                        "عمل منها حسب المصدر: " + result.passedBySource.entries.joinToString(" • ") { "${it.key} ${it.value}" },
+                        tr("عمل منها حسب المصدر: ") + result.passedBySource.entries.joinToString(" • ") { "${it.key} ${it.value}" },
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -401,9 +464,15 @@ fun FreeServersScreen(
             onClick = { FreeServers.fetchAll(ctx, scope) },
             enabled = !loading,
             modifier = Modifier.fillMaxWidth()
-        ) { Text("تحديث القائمة الآن") }
+        ) { Text(tr("تحديث القائمة الآن")) }
+        if (result == null && !loading) {
+            Text(
+                tr("لا توجد نتائج محفوظة بعد — اضغط «تحديث القائمة الآن» لجلب الخوادم المجانية. الجلب الجديد يعرض تقدّمه مصدراً بمصدر ويمكن إلغاؤه في أي وقت."),
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
 
-        Card(Modifier.fillMaxWidth()) {
+        SoftCard {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("⚠ تحذيرات صادقة قبل الاتصال", style = MaterialTheme.typography.titleMedium)
                 Text("• بروكسي SOCKS5 المجاني يعمل في ~5–12% من الحالات فقط ويموت خلال دقائق — فإن كانت القائمة فارغة فهذا طبيعي، جرّب لاحقاً.", style = MaterialTheme.typography.bodySmall)
@@ -413,10 +482,10 @@ fun FreeServersScreen(
             }
         }
 
-        Text("خوادم OpenVPN — VPNGate", style = MaterialTheme.typography.titleMedium)
+        Text(tr("خوادم OpenVPN — VPNGate"), style = MaterialTheme.typography.titleMedium)
         val ovpn = result?.ovpn ?: emptyList()
         if (ovpn.isEmpty()) {
-            Text("لا توجد خوادم OpenVPN في هذه النتيجة — حدّث القائمة.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("لا توجد خوادم OpenVPN في هذه النتيجة — حدّث القائمة."), style = MaterialTheme.typography.bodySmall)
         }
         ovpn.take(10).forEach { g ->
             Card(Modifier.fillMaxWidth()) {
@@ -430,17 +499,17 @@ fun FreeServersScreen(
                     Button(onClick = {
                         VpnController.connect(ctx, g, onNeedPermission)
                         onBack()
-                    }) { Text("اتصال") }
+                    }) { Text(tr("اتصال")) }
                 }
             }
         }
 
-        Text("بروكسيات SOCKS5 — عبر tun2socks", style = MaterialTheme.typography.titleMedium)
+        Text(tr("بروكسيات SOCKS5 — عبر tun2socks"), style = MaterialTheme.typography.titleMedium)
         val socks = result?.socks5 ?: emptyList()
         if (socks.isEmpty()) {
             Text(
-                "لم يُعثر على بروكسي SOCKS5 مجاني يعمل الآن" +
-                    if (result != null) " (فُحص ${result.checkedCount} مرشحاً)." else ".",
+                tr("لم يُعثر على بروكسي SOCKS5 مجاني يعمل الآن") +
+                    if (result != null) trf(" (فُحص %s مرشحاً).", result.checkedCount) else ".",
                 style = MaterialTheme.typography.bodyMedium
             )
         }
@@ -454,15 +523,15 @@ fun FreeServersScreen(
                     Column(Modifier.weight(1f)) {
                         Text("${s.host}:${s.port}", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "زمن الاستجابة: ${s.latencyMs}ms" +
-                                if (s.source.isNotEmpty()) " • المصدر: ${s.source}" else "",
+                            trf("زمن الاستجابة: %sms", s.latencyMs) +
+                                if (s.source.isNotEmpty()) trf(" • المصدر: %s", s.source) else "",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
                     Button(onClick = {
                         VpnEngineController.connectTun2Socks(ctx, s.host, s.port, "", "", onNeedPermission)
                         onBack()
-                    }) { Text("اتصال") }
+                    }) { Text(tr("اتصال")) }
                 }
             }
         }

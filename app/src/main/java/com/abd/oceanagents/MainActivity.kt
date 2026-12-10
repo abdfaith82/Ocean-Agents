@@ -399,8 +399,40 @@ class MainActivity : ComponentActivity() {
                     FirefoxSettingsScreen(
                         ctx = ctx,
                         onBack = { managerScreen = null },
-                        onSaved = { appSettings = it }
+                        onSaved = { appSettings = it },
+                        onOpenPasswords = { managerScreen = "passwords" }
                     )
+                } else if (managerScreen == "firefox-view") {
+                    // v1.3: عرض فايرفوكس — التبويبات المفتوحة +
+                    // المغلقة مؤخراً + آخر السجل + الإشارات.
+                    FirefoxViewScreen(
+                        ctx = ctx,
+                        onBack = { managerScreen = null },
+                        onOpenTab = { openTab(it) },
+                        onOpenUrl = { openUrlInTab(it) },
+                        onOpenLibrary = { managerScreen = "library" }
+                    )
+                } else if (managerScreen == "library") {
+                    // v1.3: المكتبة — مدخل مديري الإشارات والسجل
+                    // والتنزيلات وقائمة القراءة.
+                    LibraryScreen(
+                        ctx = ctx,
+                        onBack = { managerScreen = null },
+                        onOpenBookmarks = { managerScreen = "bookmarks" },
+                        onOpenHistory = { managerScreen = "history" },
+                        onOpenDownloads = { managerScreen = "downloads" },
+                        onOpenReadingList = { managerScreen = "reading-list" }
+                    )
+                } else if (managerScreen == "reading-list") {
+                    // v1.3: قائمة القراءة (بديل Pocket المحلي).
+                    ReadingListScreen(
+                        ctx = ctx,
+                        onBack = { managerScreen = null },
+                        onOpenUrl = { openUrlInTab(it) }
+                    )
+                } else if (managerScreen == "passwords") {
+                    // v1.3: مدير كلمات المرور المدمج.
+                    PasswordsScreen(ctx = ctx, onBack = { managerScreen = null })
                 } else if (managerScreen == "history") {
                     HistoryScreen(
                         ctx = ctx,
@@ -513,6 +545,12 @@ class MainActivity : ComponentActivity() {
                         }
                         OutlinedButton(onClick = { openStoreTab() }) {
                             Text("سوق الإضافات")
+                        }
+                        OutlinedButton(onClick = { managerScreen = "firefox-view" }) {
+                            Text("عرض فايرفوكس")
+                        }
+                        OutlinedButton(onClick = { managerScreen = "library" }) {
+                            Text("المكتبة")
                         }
                     }
 
@@ -960,6 +998,9 @@ class MainActivity : ComponentActivity() {
                         text = { Text("سيُحذف التبويب «${deletingTab!!.title}» مع كل بياناته (كوكيز وتخزين وملف تعريف).") },
                         confirmButton = {
                             Button(onClick = {
+                                // v1.3: سجّل التبويب في «المغلقة مؤخراً»
+                                // قبل حذفه (لعرض فايرفوكس).
+                                ClosedTabStore.record(ctx, deletingTab!!.title, deletingTab!!.url)
                                 TabStore.remove(ctx, deletingTab!!.id)
                                 deletingTab = null
                                 refreshTabs()
@@ -1196,10 +1237,32 @@ fun SocksPickerDialog(
                 val result = FreeServers.lastResult
                 val socks = result?.socks5 ?: emptyList()
                 if (loading) {
+                    val progress = FreeServers.fetchProgress
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CircularProgressIndicator()
-                        Text("جارٍ الجلب والفحص… قد يستغرق دقيقة.")
+                        Text(
+                            if (progress.phase == "checking") trf(
+                                "جارٍ فحص المرشحين… فُحص %s من %s — وجدت %s عاملة",
+                                progress.checked, progress.totalCandidates, progress.working
+                            ) else tr("جارٍ جلب قوائم المصادر…"),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
                     }
+                    progress.sources.forEach { (source, state) ->
+                        Text(
+                            source + ": " + when {
+                                state == "fetching" -> tr("جارٍ الجلب…")
+                                state == "failed" -> tr("فشل الجلب")
+                                state.startsWith("done:") -> trf(
+                                    "وصل %s مرشحاً",
+                                    state.removePrefix("done:")
+                                )
+                                else -> state
+                            },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    OutlinedButton(onClick = { FreeServers.cancelFetch() }) { Text(tr("إلغاء الجلب")) }
                 }
                 if (FreeServers.lastError.isNotEmpty()) {
                     Text(FreeServers.lastError, style = MaterialTheme.typography.bodyMedium)
@@ -1331,10 +1394,14 @@ fun FirefoxOptionsDialog(
                 FirefoxOptionRow("وكيل مستخدم سطح المكتب", "userAgentMode = DESKTOP", opts.desktopUa) { opts = opts.copy(desktopUa = it) }
                 FirefoxOptionRow("إيقاف الوسائط عند عدم النشاط", "suspendMediaWhenInactive", opts.suspendMedia) { opts = opts.copy(suspendMedia = it) }
                 Text(
-                    "غير مشمول — بصراحة: Firefox Sync، متجر الإضافات، " +
-                        "واجهة Pocket، Firefox View، ومدير كلمات المرور " +
-                        "المدمج. هذه ميزات تطبيق فايرفوكس نفسه وليست " +
-                        "تفضيلات محرك، ولا يمكن تفعيلها من GeckoView.",
+                    "غير مشمول — بصراحة: Firefox Sync، وواجهة " +
+                        "Pocket، والترجمة داخل المحرك. هذه ميزات " +
+                        "تطبيق فايرفوكس نفسه وليست تفضيلات محرك، " +
+                        "ولا يمكن تفعيلها من GeckoView. أما متجر " +
+                        "الإضافات فموجود (سوق فايرفوكس + تثبيت " +
+                        ".xpi)، ومدير كلمات المرور مدمج (v1.3)، " +
+                        "وعرض فايرفوكس وقائمة القراءة (بديل " +
+                        "Pocket) موجودان في «المكتبة».",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -1348,25 +1415,5 @@ fun FirefoxOptionsDialog(
         dismissButton = {
             OutlinedButton(onClick = onDismiss) { Text("إلغاء") }
         }
-    )
-}
-
-/** نسخة مكبّرة/مصغّرة من أنماط النص الافتراضية لحجم نص
- * واجهة المدير (v1.3 — إعداد إمكانية الوصول). تُطبَّق على
- * المدير فقط؛ نص صفحات الويب لا يتحكم به GeckoView من هنا. */
-internal fun scaledTypography(scale: Float): Typography {
-    val base = Typography()
-    return base.copy(
-        headlineMedium = base.headlineMedium.copy(fontSize = base.headlineMedium.fontSize * scale),
-        headlineSmall = base.headlineSmall.copy(fontSize = base.headlineSmall.fontSize * scale),
-        titleLarge = base.titleLarge.copy(fontSize = base.titleLarge.fontSize * scale),
-        titleMedium = base.titleMedium.copy(fontSize = base.titleMedium.fontSize * scale),
-        titleSmall = base.titleSmall.copy(fontSize = base.titleSmall.fontSize * scale),
-        bodyLarge = base.bodyLarge.copy(fontSize = base.bodyLarge.fontSize * scale),
-        bodyMedium = base.bodyMedium.copy(fontSize = base.bodyMedium.fontSize * scale),
-        bodySmall = base.bodySmall.copy(fontSize = base.bodySmall.fontSize * scale),
-        labelLarge = base.labelLarge.copy(fontSize = base.labelLarge.fontSize * scale),
-        labelMedium = base.labelMedium.copy(fontSize = base.labelMedium.fontSize * scale),
-        labelSmall = base.labelSmall.copy(fontSize = base.labelSmall.fontSize * scale)
     )
 }
