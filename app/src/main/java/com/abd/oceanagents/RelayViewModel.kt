@@ -433,7 +433,11 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
             val ctx = getApplication<Application>()
             val cached = VpnGateStore.cached(ctx)
             if (cached.isNotEmpty() && !force) {
-                withContext(Dispatchers.Main) { gateServers = cached; gateError = "" }
+                withContext(Dispatchers.Main) {
+                    gateServers = cached
+                    VpnController.offerServers(cached)
+                    gateError = ""
+                }
             }
             withContext(Dispatchers.Main) { gateLoading = true }
             val fresh = VpnGateStore.fetch(ctx)
@@ -441,6 +445,7 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
                 gateLoading = false
                 if (fresh != null && fresh.isNotEmpty()) {
                     gateServers = fresh
+                    VpnController.offerServers(fresh)
                     gateError = ""
                 } else if (cached.isEmpty()) {
                     gateError = tr("تعذّر جلب قائمة VPNGate — تحقق من الإنترنت ثم أعد المحاولة")

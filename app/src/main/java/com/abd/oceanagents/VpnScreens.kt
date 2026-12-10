@@ -3,6 +3,7 @@ package com.abd.oceanagents
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -147,7 +148,11 @@ fun VpnEnginesSection(
         Text(WireGuardEngine.importMessage, style = MaterialTheme.typography.bodySmall)
     }
     var wgVersion by remember { mutableStateOf(0) }
-    val wgConfigs = remember(wgVersion) { WireGuardEngine.listConfigs(ctx) }
+    // v1.5: إعداد "warp" يُدار من بطاقة WARP وحدها — يُستثنى من
+    // قائمة الإعدادات اليدوية القابلة للحذف.
+    val wgConfigs = remember(wgVersion) {
+        WireGuardEngine.listConfigs(ctx).filter { it.name != "warp" }
+    }
     if (wgConfigs.isEmpty()) {
         Text("لا توجد إعدادات WireGuard محفوظة بعد.", style = MaterialTheme.typography.bodySmall)
     }
@@ -180,10 +185,7 @@ fun VpnEnginesSection(
         OutlinedButton(onClick = { showWgPaste = true }) { Text("لصق إعداد") }
     }
     Text(
-        "لا توجد خوادم WireGuard مجانية موثوقة يمكن جلبها من " +
-            "التطبيق: ملف .conf يصدره مزوّد VPN أو خادمك الخاص. " +
-            "المواقع التي تعد بإعدادات مجانية تطلب تحققاً بشرياً " +
-            "أو حساباً مدفوعاً، لذلك لا يوجد زر جلب هنا.",
+        tr("بلا ملف .conf من مزوّد؟ جرّب بطاقة WARP أدناه — نفق WireGuard مجاني بلا حساب يُفعَّل بنقرة واحدة. والمواقع التي تعد بإعدادات مجانية تطلب تحققاً بشرياً أو حساباً مدفوعاً، لذلك لا يوجد زر جلب هنا."),
         style = MaterialTheme.typography.bodySmall
     )
     if (showWgPaste) {
@@ -233,6 +235,10 @@ fun VpnEnginesSection(
             }
         )
     }
+
+    // ---- WARP المدمج (v1.5) ----
+    Divider()
+    WarpCard(ctx = ctx, onNeedPermission = onNeedPermission)
 
     // ---- tun2socks / SOCKS5 ----
     Divider()
@@ -895,6 +901,7 @@ fun AgentsVpnTab(vm: RelayViewModel, onOpenAdvisor: () -> Unit = {}) {
                     Text(if (vm.vpnAutoReconnect) tr("إعادة اتصال تلقائية: مفعّلة") else tr("إعادة اتصال تلقائية: متوقفة"))
                 }
             }
+            ProtonManualCard(ctx = ctx)
             Divider()
             Text(tr("إضافة خادم"), style = MaterialTheme.typography.titleMedium)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -958,6 +965,42 @@ fun AgentsVpnTab(vm: RelayViewModel, onOpenAdvisor: () -> Unit = {}) {
         item {
             Text(
                 tr("ملاحظة أمان: لا تلصق أبداً مفتاحاً خاصاً في محادثة أو مشاركة عامة. الإعداد يُحفظ مشفّراً على جهازك فقط، ولا يُرسل إلى أي خادم من هذا التطبيق."),
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+/** بطاقة Proton VPN Free اليدوية (v1.5) — خطوات توليد إعداد
+ * WireGuard من حساب Proton المجاني واستيراده من زر الاستيراد
+ * الموجود في قسم «إضافة خادم» أدناه. ليست تضميناً لتطبيق
+ * Proton: التطبيق لا يتصل بـ Proton إطلاقاً، والملف يأتي
+ * من حساب المستخدم نفسه. */
+@Composable
+fun ProtonManualCard(ctx: Context) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(tr("Proton VPN Free — إعداد WireGuard يدوي"), style = MaterialTheme.typography.titleMedium)
+            Text(
+                tr("1) أنشئ حساب Proton مجاني. 2) افتح account.protonvpn.com ← Downloads ← WireGuard configuration. 3) نزّل ملف .conf. 4) استورده من زر «استيراد ملف .conf» في قسم «إضافة خادم» أدناه."),
+                style = MaterialTheme.typography.bodySmall
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    runCatching {
+                        ctx.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://account.protonvpn.com"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                }) { Text(tr("فتح account.protonvpn.com")) }
+            }
+            Text(
+                tr("ملاحظة: صفحة دعم Proton توحي أن الحساب المجاني يستطيع توليد الإعدادات، ودليل ثانوي يقول العكس — جرّب من حسابك؛ وإن لم يظهر خيار التنزيل فهو مقفل على المجاني."),
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                tr("تحذير: حد جهاز واحد — لا تشغّل تطبيق Proton نفسه في نفس الوقت مع هذا الإعداد."),
                 style = MaterialTheme.typography.bodySmall
             )
         }

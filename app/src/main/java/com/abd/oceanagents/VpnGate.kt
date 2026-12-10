@@ -42,6 +42,15 @@ data class GateServer(
     val displayName: String get() = "$countryLong ($ip)"
     fun speedMbps(): Double = speed / 1_000_000.0
 
+    /** هل إعداد هذا الخادم TCP؟ (v1.5: يُفضَّل TCP عند الاختيار
+     * والتبديل التلقائي — يخترق الشبكات المقيّدة أفضل من UDP.
+     * لا تُعاد كتابة سطر proto أبداً: القائمة الحية 2026-12-11
+     * فيها 85 TCP من 97، وخوادم UDP الـ 12 تستمع على منافذ
+     * عشوائية (1194 واحد فقط منها) فإعادة الكتابة وحدها
+     * تكسرها — ولا دليل أن الخادم يستمع TCP على 443.) */
+    fun isTcpConfig(): Boolean = configText().lineSequence()
+        .any { it.trim().equals("proto tcp", ignoreCase = true) }
+
     fun configText(): String = runCatching {
         String(Base64.decode(configB64, Base64.DEFAULT), Charsets.UTF_8)
     }.getOrDefault("")
@@ -57,6 +66,13 @@ data class GateServer(
  *   الإعداد هو الحقل الأخير دائماً وBase64 لا تحوي فواصل، فيُؤخذ بـ
  *   substringAfterLast(",") (أصح من split(limit=15) لأن حقل Message
  *   نفسه قد يحوي فواصل فتزيح الأعمدة)؛ باقي الحقول بـ split(limit=14).
+ *   v1.5: التحليل تدريجي سطراً بسطر أثناء القراءة (بلا readText كامل)،
+ *   وتُحفظ فقط الصفوف score > 0 && ping > 0.
+ * - التنظيف قبل المحرك (v1.5): لا تُعاد كتابة proto ولا تُحذف أسطر —
+ *   القائمة الحية فيها فقط توجيهات OpenVPN القياسية (12 توجيهاً +
+ *   شهادات مضمّنة) بلا أي سطر SoftEther غريب يرفضه المحلل، وخوادم
+ *   UDP تستمع على منافذ عشوائية فإعادة كتابة proto وحدها تكسرها.
+ *   تفضيل TCP يتم عند الاختيار (أفضل TCP أولاً) لا بتعديل الإعداد.
  */
 object VpnGateStore {
     const val PRIMARY_URL = "https://www.vpngate.net/api/iphone/"
@@ -71,12 +87,16 @@ object VpnGateStore {
 
     /** يجلب من الشبكة (الأساسي ثم المرآة) ويحفظ نسخة؛ null عند فشل المصدرين. */
     fun fetch(ctx: Context): List<GateServer>? {
-        val text = fetchText(PRIMARY_URL) ?: fetchText(MIRROR_URL) ?: return null
-        runCatching { File(ctx.filesDir, CACHE_FILE).writeText(text) }
-        return parseCsv(text)
+        val result = fetchIncremental(PRIMARY_URL) ?: fetchIncremental(MIRROR_URL) ?: return null
+        runCatching { File(ctx.filesDir, CACHE_FILE).writeText(result.second) }
+        return result.first
     }
 
-    private fun fetchText(url: String): String? = runCatching {
+    /** يجلب ويحلّل سطراً بسطر أثناء القراءة (v1.5: بلا readText
+     * كامل — الاستجابة ~1.3 ميغا)؛ يعيد القائمة + النص الخام
+     * لحفظه في vpngate.csv كما هو. null إن لم يكن 200 أو لم
+     * يحتوِ النص على ترويسة الإعدادات. */
+    private fun fetchIncremental(url: String): Pair<List<GateServer>, String>? = runCatching {
         val c = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20000
             readTimeout = 90000
@@ -86,30 +106,48 @@ object VpnGateStore {
             )
         }
         if (c.responseCode != 200) return null
-        c.inputStream.bufferedReader().use { it.readText() }
-            .takeIf { it.contains("OpenVPN_ConfigData_Base64") }
+        val out = ArrayList<GateServer>()
+        val raw = StringBuilder()
+        c.inputStream.bufferedReader().use { reader ->
+            var line: String?
+            while (reader.readLine().also { line = it } != null) {
+                val current = line!!
+                raw.append(current).append('\n')
+                parseLine(current)?.let { out += it }
+            }
+        }
+        val text = raw.toString()
+        if (!text.contains("OpenVPN_ConfigData_Base64")) return null
+        out.sortedByDescending { it.score } to text
     }.getOrNull()
+
+    /** يحلّل سطر CSV واحداً إلى خادم أو null (سطر ترويسة/فارغ/
+     * ناقص الأعمدة/بلا إعداد). فلترة v1.5: تُحفظ فقط الصفوف
+     * score > 0 && ping > 0 (صفوف ميتة بلا نقاط أو بلا بينغ). */
+    fun parseLine(raw: String): GateServer? {
+        val line = raw.trim()
+        if (line.isEmpty() || line.startsWith("*") || line.startsWith("#")) return null
+        val cfgB64 = line.substringAfterLast(",", "").trim()
+        if (cfgB64.isEmpty()) return null
+        val head = line.substringBeforeLast(",")
+        val p = head.split(",", limit = 14)
+        if (p.size < 14) return null
+        val server = GateServer(
+            hostName = p[0], ip = p[1],
+            score = p[2].toLongOrNull() ?: 0L,
+            ping = p[3].toIntOrNull() ?: 0,
+            speed = p[4].toLongOrNull() ?: 0L,
+            countryLong = p[5], countryShort = p[6],
+            uptime = p[8].toLongOrNull() ?: 0L,
+            configB64 = cfgB64
+        )
+        if (server.score <= 0L || server.ping <= 0) return null
+        return server
+    }
 
     fun parseCsv(text: String): List<GateServer> {
         val out = ArrayList<GateServer>()
-        for (raw in text.lineSequence()) {
-            val line = raw.trim()
-            if (line.isEmpty() || line.startsWith("*") || line.startsWith("#")) continue
-            val cfgB64 = line.substringAfterLast(",", "").trim()
-            if (cfgB64.isEmpty()) continue
-            val head = line.substringBeforeLast(",")
-            val p = head.split(",", limit = 14)
-            if (p.size < 14) continue
-            out += GateServer(
-                hostName = p[0], ip = p[1],
-                score = p[2].toLongOrNull() ?: 0L,
-                ping = p[3].toIntOrNull() ?: 0,
-                speed = p[4].toLongOrNull() ?: 0L,
-                countryLong = p[5], countryShort = p[6],
-                uptime = p[8].toLongOrNull() ?: 0L,
-                configB64 = cfgB64
-            )
-        }
+        for (raw in text.lineSequence()) parseLine(raw)?.let { out += it }
         return out.sortedByDescending { it.score }
     }
 }
@@ -157,6 +195,36 @@ object VpnController {
     private var everConnected = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    // v1.5: تجاوز تلقائي عند فشل الاتصال بخادم VPNGate.
+    private var attemptGate: GateServer? = null
+    private var attemptActive = false
+    private var attemptEverConnected = false
+    private var failoverAttempts = 0
+    private var failoverScheduled = false
+    /** خوادم ميتة في الذاكرة فقط (تُنسى بإغلاق التطبيق). */
+    private val deadGateIps = mutableSetOf<String>()
+
+    /** يملأ قائمة الخوادم الداخلية من قائمة المتصل (RelayViewModel
+     * يحتفظ بقائمته الخاصة) حتى يجد التجاوز التلقائي بدائل؛
+     * يدمج بلا تكرار (IP مفتاحاً) ويُبقي الأعلى نقاطاً. */
+    fun offerServers(list: List<GateServer>) {
+        if (list.isEmpty()) return
+        val merged = (servers + list).distinctBy { it.ip }
+            .sortedByDescending { it.score }
+        servers = merged
+    }
+
+    /** ترتيب المرشحين: TCP أولاً ثم النقاط (v1.5). */
+    private fun rankedGateServers(list: List<GateServer>): List<GateServer> =
+        list.sortedWith(
+            compareByDescending<GateServer> { it.isTcpConfig() }
+                .thenByDescending { it.score }
+        )
+
+    private fun nextCandidate(excludeIp: String?): GateServer? =
+        rankedGateServers(servers)
+            .firstOrNull { it.ip != excludeIp && it.ip !in deadGateIps }
+
     /** Intent إذن النظام إن لزم، أو null إن كان الإذن ممنوحاً مسبقاً. */
     fun prepareIntent(ctx: Context): Intent? = VpnService.prepare(ctx)
 
@@ -177,6 +245,12 @@ object VpnController {
     fun connect(ctx: Context, gate: GateServer, onNeedPermission: (Intent) -> Unit) {
         appCtx = ctx.applicationContext
         lastError = ""
+        failoverAttempts = 0
+        failoverScheduled = false
+        // اتصال جديد بطلب المستخدم يلغي أي تجاوز معلّق من
+        // محاولة سابقة (حتى قبل منح إذن VPN).
+        attemptGate = null
+        attemptActive = false
         val intent = prepareIntent(ctx)
         if (intent != null) {
             pendingGate = gate
@@ -191,6 +265,9 @@ object VpnController {
     fun connectConfig(ctx: Context, configText: String, displayName: String, onNeedPermission: (Intent) -> Unit) {
         appCtx = ctx.applicationContext
         lastError = ""
+        attemptGate = null
+        attemptActive = false
+        failoverScheduled = false
         val intent = prepareIntent(ctx)
         if (intent != null) {
             pendingManual = configText to displayName
@@ -220,15 +297,37 @@ object VpnController {
         appCtx = ctx.applicationContext
         pendingGate = null
         pendingManual = null
+        // v1.5: محاولة VPNGate جديدة — تُصفّر علامة الجدولة فقط؛
+        // عدّاد التجاوز و«الميتة» يعيشان عبر المحاولات.
+        if (gate != null) {
+            attemptGate = gate
+            attemptActive = true
+            attemptEverConnected = false
+            failoverScheduled = false
+        } else {
+            // إعداد يدوي: لا تجاوز تلقائي — ويُلغى أي تجاوز
+            // معلّق من محاولة VPNGate سابقة.
+            attemptGate = null
+            attemptActive = false
+            failoverScheduled = false
+        }
         // v1.5: نفق واحد فقط على الجهاز — أوقف محركات VPN الأخرى
         // (WireGuard / tun2socks / Mysterium) قبل تشغيل OpenVPN.
         VpnEngineController.stopOtherEngines(ctx, VpnEngine.OPENVPN)
         val cfg = runCatching { OpenVPNConfigParser.parse(configText) }.getOrNull()
         if (cfg == null || configText.isBlank()) {
-            lastError = "bad_config"
-            VpnState.status = "error"
-            VpnState.detail = "إعداد OpenVPN غير صالح"
-            writeSharedState()
+            // إعداد خادم VPNGate معطوب: جرّب التالي تلقائياً؛
+            // والإعداد اليدوي يفشل مغلقاً بلا تجاوز (لا قائمة له).
+            if (gate != null) {
+                disconnectInternal()
+                state = ConnectionState.IDLE
+                scheduleFailover(ctx)
+            } else {
+                lastError = "bad_config"
+                VpnState.status = "error"
+                VpnState.detail = "إعداد OpenVPN غير صالح"
+                writeSharedState()
+            }
             return
         }
         userDisconnecting = false
@@ -247,16 +346,77 @@ object VpnController {
             scope
         ) {}
         runCatching { connection?.start(cfg, emptySet(), displayName) }.onFailure {
-            lastError = "start_failed"
-            VpnState.status = "error"
-            VpnState.detail = "تعذّر بدء النفق: ${it.message}"
-            writeSharedState()
+            if (gate != null) {
+                disconnectInternal()
+                state = ConnectionState.IDLE
+                scheduleFailover(ctx)
+            } else {
+                lastError = "start_failed"
+                VpnState.status = "error"
+                VpnState.detail = "تعذّر بدء النفق: ${it.message}"
+                writeSharedState()
+            }
         }
+    }
+
+    /** يجدول محاولة الخادم التالي بعد فشل محاولة VPNGate.
+     * لا يدّعي سبب الفشل: ConnectionState في tim06 بلا قيم
+     * AUTH_FAILED أو DECRYPT_ERROR (7 قيم فقط) فلا تمييز ممكن —
+     * يجرّب التالي فحسب. حتى 3 محاولات تجاوز. */
+    private fun scheduleFailover(ctx: Context) {
+        val failedGate = attemptGate ?: return
+        if (failoverScheduled) return
+        failoverScheduled = true
+        scope.launch {
+            delay(1500)
+            failoverScheduled = false
+            if (!attemptActive || attemptEverConnected || userDisconnecting) return@launch
+            if (attemptGate != failedGate) return@launch
+            if (state == ConnectionState.CONNECTED || state == ConnectionState.CONNECTING ||
+                state == ConnectionState.READYFORCONNECT
+            ) return@launch
+            if (failoverAttempts >= 3) {
+                failClosed()
+                return@launch
+            }
+            deadGateIps += failedGate.ip
+            val next = nextCandidate(failedGate.ip)
+            if (next == null) {
+                failClosed()
+                return@launch
+            }
+            failoverAttempts++
+            VpnState.detail = trf("فشل %s — جرّب خادماً آخر…", failedGate.displayName)
+            writeSharedState()
+            doConnect(ctx.applicationContext, next.configText(), next.displayName, next)
+        }
+    }
+
+    /** فشل نهائي مغلق: يقطع أي نفق نصف مفتوح ويُظهر الخطأ
+     * (لا يترك نفقاً نصف مفتوح ولا يعيد الاتصال بصمت). */
+    private fun failClosed() {
+        disconnectInternal()
+        server = null
+        manualName = ""
+        attemptGate = null
+        attemptActive = false
+        failoverScheduled = false
+        state = ConnectionState.IDLE
+        lastError = "gate_failed_all"
+        VpnState.status = "error"
+        VpnState.detail = tr("فشل الاتصال بكل خوادم VPNGate المتاحة — جرّب لاحقاً أو استخدم WARP")
+        VpnState.serverName = ""
+        writeSharedState()
     }
 
     private fun onState(st: ConnectionState) {
         val wasConnected = everConnected && state == ConnectionState.CONNECTED
         state = st
+        if (st == ConnectionState.CONNECTED) {
+            // v1.5: اتصال ناجح — تنتهي محاولة التجاوز التلقائي.
+            attemptEverConnected = true
+            attemptActive = false
+        }
         val name = server?.displayName ?: manualName
         VpnState.status = when (st) {
             ConnectionState.CONNECTED -> "connected"
@@ -282,12 +442,21 @@ object VpnController {
             if (wasConnected && !userDisconnecting) {
                 appCtx?.let { UnderwaterState.update(it) { s -> s.copy(vpnDropped = true) } }
             }
+            // v1.5: فشل محاولة VPNGate قبل أي اتصال ناجح = تجاوز
+            // تلقائي إلى الخادم التالي (حتى 3 محاولات).
+            if (attemptActive && !attemptEverConnected && !userDisconnecting && attemptGate != null) {
+                appCtx?.let { scheduleFailover(it) }
+            }
         }
         writeSharedState()
     }
 
     fun disconnect() {
         userDisconnecting = true
+        attemptActive = false
+        attemptGate = null
+        failoverAttempts = 0
+        failoverScheduled = false
         disconnectInternal()
         server = null
         manualName = ""
@@ -312,8 +481,9 @@ object VpnController {
      */
     fun rotate(ctx: Context, onNeedPermission: (Intent) -> Unit) {
         appCtx = ctx.applicationContext
-        val pool = servers.sortedByDescending { it.score }.take(30)
-            .filter { it.ip != server?.ip }
+        val pool = rankedGateServers(servers)
+            .filter { it.ip != server?.ip && it.ip !in deadGateIps }
+            .take(30)
         val pick = pool.randomOrNull() ?: return
         scope.launch {
             disconnectInternal()
@@ -332,8 +502,9 @@ object VpnController {
      * gateServers الخاصة به)؛ القائمة الداخلية servers هي الافتراضية. */
     fun rotate(ctx: Context, servers: List<GateServer>, onNeedPermission: (Intent) -> Unit) {
         appCtx = ctx.applicationContext
-        val pool = servers.sortedByDescending { it.score }.take(30)
-            .filter { it.ip != server?.ip }
+        val pool = rankedGateServers(servers)
+            .filter { it.ip != server?.ip && it.ip !in deadGateIps }
+            .take(30)
         val pick = pool.randomOrNull() ?: return
         scope.launch {
             disconnectInternal()
@@ -349,7 +520,8 @@ object VpnController {
     }
 
     fun connectBest(ctx: Context, onNeedPermission: (Intent) -> Unit) {
-        val best = servers.maxByOrNull { it.score } ?: return
+        val best = rankedGateServers(servers)
+            .firstOrNull { it.ip !in deadGateIps } ?: return
         connect(ctx, best, onNeedPermission)
     }
 

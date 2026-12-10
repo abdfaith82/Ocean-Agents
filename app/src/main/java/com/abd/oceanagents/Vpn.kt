@@ -24,6 +24,12 @@ import java.util.UUID
  * (المكتبة الرسمية)، وخوادم OpenVPN اليدوية عبر VpnController.connectConfig
  * (محرك tim06 OpenVPN3). حالة VPN الحية يملكها الآن VpnState في VpnGate.kt
  * (تعريف واحد مشترك)، لا نسخة مكررة هنا.
+ *
+ * v1.5: WARP المدمج موجود الآن — لا خادم تملكه ولا تطبيق WARP خارجي:
+ * WarpClient يسجّل الجهاز في Cloudflare WARP عبر الـ API غير الرسمي
+ * ويبني إعداد WireGuard (WarpCard في شاشة VPN)، ويتصل به المحرك
+ * الرسمي نفسه. بلا اختيار بلد، وليس إخفاء هوية، وليس شراكة مع
+ * Cloudflare — والـ API غير الرسمي قد ينكسر في أي وقت.
  */
 enum class VpnProtocol { WIREGUARD, OPENVPN }
 

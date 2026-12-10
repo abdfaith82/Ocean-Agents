@@ -24,9 +24,11 @@ import androidx.compose.ui.unit.dp
 /** مستشار VPN (v1.4 — dest 27): سؤالان يعطيان الحكم الجاهز
  * من منطق صفحة «بديل مجاني 100% للبروكسي». نصيحة فقط — لا
  * يغيّر أي إعداد بنفسه، والتطبيق يكون من حوار التبويب أو
- * بطاقة VPN. وما يُبنى أبداً: تضمين Proton أو WARP أو
- * Windscribe كعملاء داخل التطبيق (تطبيقات منفصلة، ونفق VPN
- * واحد على الجهاز في المرة). */
+ * بطاقة VPN. وما يُبنى أبداً: تضمين Proton أو Windscribe
+ * كعملاء داخل التطبيق (تطبيقات منفصلة، ونفق VPN واحد على
+ * الجهاز في المرة). أما WARP فصار مدمجاً في v1.5 عبر
+ * البروتوكول نفسه (WarpClient + محرك WireGuard) لا عبر
+ * تطبيق WARP الخارجي. */
 
 /** أين الهاتف الاحتياطي؟ */
 enum class SpareLocation { US_CA, JP_SG, OTHER }
@@ -54,17 +56,17 @@ private fun verdictTitle(v: AdvisorVerdict): String = when (v) {
     AdvisorVerdict.US_CA_GENERAL -> tr("Tailscale أولاً — وبدائل مجانية للتصفح العام")
     AdvisorVerdict.JP_SG_LOGGED -> tr("Tailscale ممكن — لكن الدعم غير مؤكد")
     AdvisorVerdict.JP_SG_GENERAL -> tr("Tailscale ممكن — وبدائل مجانية للتصفح العام")
-    AdvisorVerdict.OTHER_LOGGED -> tr("تخطَّ Tailscale — ابدأ بـ Proton VPN Free ثم WARP")
-    AdvisorVerdict.OTHER_GENERAL -> tr("Proton VPN Free ثم WARP — ومجاني للتصفح العام")
+    AdvisorVerdict.OTHER_LOGGED -> tr("تخطَّ Tailscale — ابدأ بـ Proton VPN Free ثم WARP المدمج")
+    AdvisorVerdict.OTHER_GENERAL -> tr("Proton VPN Free ثم WARP المدمج — ومجاني للتصفح العام")
 }
 
 private fun verdictBody(v: AdvisorVerdict): String = when (v) {
     AdvisorVerdict.US_CA_LOGGED -> tr("الهاتف الاحتياطي في أمريكا/كندا يعطيك IP سكنياً حقيقياً عبر Tailscale (exit node) — أنظف طريق لجلسة muse.ai مسجّلة، لأن عناوين مراكز البيانات تُتحدّى غالباً. ثبّت Tailscale على الهاتف الاحتياطي وفعّل «Run as exit node»، ثم املأ إعداد التبويب بزر Tailscale في حوار التبويب.")
     AdvisorVerdict.US_CA_GENERAL -> tr("الهاتف الاحتياطي في أمريكا/كندا يعطيك IP سكنياً حقيقياً عبر Tailscale (exit node) — أفضل خيار. ولو كان تصفحاً عاماً فقط فخوادم VPNGate المجانية أو بروكسي SOCKS5 مجاني تكفي للصفحات العامة (لا لحسابات).")
-    AdvisorVerdict.JP_SG_LOGGED -> tr("Tailscale ممكن من اليابان/سنغافورة، لكن دعم muse.ai من هناك غير مؤكد — جرّبه أولاً، فإن فشل فالبديل Proton VPN Free ثم Cloudflare WARP. ولا تستخدم Tor أو قوائم البروكسي العامة لجلسة مسجّلة أبداً.")
+    AdvisorVerdict.JP_SG_LOGGED -> tr("Tailscale ممكن من اليابان/سنغافورة، لكن دعم muse.ai من هناك غير مؤكد — جرّبه أولاً، فإن فشل فالبديل Proton VPN Free ثم WARP المدمج من بطاقة WARP في شاشة VPN. ولا تستخدم Tor أو قوائم البروكسي العامة لجلسة مسجّلة أبداً.")
     AdvisorVerdict.JP_SG_GENERAL -> tr("Tailscale ممكن من اليابان/سنغافورة، لكن دعمه غير مؤكد. وللتصفح العام فقط فخوادم VPNGate المجانية أو بروكسي SOCKS5 مجاني تكفي للصفحات العامة (لا لحسابات).")
-    AdvisorVerdict.OTHER_LOGGED -> tr("تخطَّ Tailscale: الهاتف الاحتياطي خارج أمريكا/كندا لن يفيد muse.ai (محجوب جغرافياً إلا أمريكا/كندا). ابدأ بـ Proton VPN Free ثم Cloudflare WARP — ولا تستخدم Tor أو قوائم البروكسي العامة لجلسة مسجّلة أبداً، فمخارجها تُحجب أو تُتحدّى وغالبها يموت خلال دقائق.")
-    AdvisorVerdict.OTHER_GENERAL -> tr("تخطَّ Tailscale للتصفح العام: ابدأ بـ Proton VPN Free ثم Cloudflare WARP. وخوادم VPNGate المجانية أو بروكسي SOCKS5 مجاني مقبولة للصفحات العامة فقط — لا تدخل حسابات أو كلمات سر أو مدفوعات عبرها أبداً.")
+    AdvisorVerdict.OTHER_LOGGED -> tr("تخطَّ Tailscale: الهاتف الاحتياطي خارج أمريكا/كندا لن يفيد muse.ai (محجوب جغرافياً إلا أمريكا/كندا). ابدأ بـ Proton VPN Free ثم WARP المدمج من بطاقة WARP في شاشة VPN — ولا تستخدم Tor أو قوائم البروكسي العامة لجلسة مسجّلة أبداً، فمخارجها تُحجب أو تُتحدّى وغالبها يموت خلال دقائق.")
+    AdvisorVerdict.OTHER_GENERAL -> tr("تخطَّ Tailscale للتصفح العام: ابدأ بـ Proton VPN Free ثم WARP المدمج من بطاقة WARP في شاشة VPN. وخوادم VPNGate المجانية أو بروكسي SOCKS5 مجاني مقبولة للصفحات العامة فقط — لا تدخل حسابات أو كلمات سر أو مدفوعات عبرها أبداً.")
 }
 
 /** شاشة مستشار VPN (dest 27). */
@@ -113,7 +115,7 @@ fun VpnAdvisorTab() {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(tr("⚠ عناوين مراكز البيانات تُتحدّى"), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    tr("عناوين مراكز البيانات المشتركة (VPNGate وWebshare المجاني والبروكسيات العامة) تُتحدّى غالباً على مواقع الذكاء الاصطناعي — تحديات Cloudflare وصفحات تسجيل دخول — لأنها معروفة بأنها ليست سكنية. لجلسة مسجّلة يبقى IP سكني من هاتف احتياطي (Tailscale) أو VPN موثوق أفضل، واختبار DataImpulse بـ 5 دولارات هو الطريق الحاسم الأرخص إن لم يتوفر هاتف احتياطي."),
+                    tr("عناوين مراكز البيانات المشتركة (VPNGate وWebshare المجاني وWARP والبروكسيات العامة) تُتحدّى غالباً على مواقع الذكاء الاصطناعي — تحديات Cloudflare وصفحات تسجيل دخول — لأنها معروفة بأنها ليست سكنية. لجلسة مسجّلة يبقى IP سكني من هاتف احتياطي (Tailscale) أو VPN موثوق أفضل، واختبار DataImpulse بـ 5 دولارات هو الطريق الحاسم الأرخص إن لم يتوفر هاتف احتياطي."),
                     style = MaterialTheme.typography.bodySmall
                 )
             }
