@@ -432,15 +432,7 @@ fun FreeServersScreen(
                         ) {
                             Text(source, style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                when {
-                                    state == "fetching" -> tr("جارٍ الجلب…")
-                                    state == "failed" -> tr("فشل الجلب")
-                                    state.startsWith("done:") -> trf(
-                                        "وصل %s مرشحاً",
-                                        state.removePrefix("done:")
-                                    )
-                                    else -> state
-                                },
+                                sourceStateText(state),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -464,17 +456,18 @@ fun FreeServersScreen(
                 ),
                 style = MaterialTheme.typography.bodyMedium
             )
-            if (result.sourceCounts.isNotEmpty()) {
+            if (result.fetchedBySource.isNotEmpty() || result.sourceCounts.isNotEmpty()) {
+                // عدّادات لكل مصدر (v1.6): كم وصل، وكم دخل
+                // الفحص، وكم عمل — لا فراغ صامت.
+                val names = (result.fetchedBySource.keys + result.sourceCounts.keys).distinct()
                 Text(
-                    tr("المصادر: ") + result.sourceCounts.entries.joinToString(" • ") { "${it.key} ${it.value}" },
+                    tr("حسب المصدر (وصل/فُحص/عمل): ") + names.joinToString(" • ") { name ->
+                        "$name ${result.fetchedBySource[name] ?: 0}/" +
+                            "${result.sourceCounts[name] ?: 0}/" +
+                            "${result.passedBySource[name] ?: 0}"
+                    },
                     style = MaterialTheme.typography.bodySmall
                 )
-                if (result.passedBySource.isNotEmpty()) {
-                    Text(
-                        tr("عمل منها حسب المصدر: ") + result.passedBySource.entries.joinToString(" • ") { "${it.key} ${it.value}" },
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
             }
         }
         Button(
@@ -495,14 +488,23 @@ fun FreeServersScreen(
                 Text("• بروكسي SOCKS5 المجاني يعمل في ~5–12% من الحالات فقط ويموت خلال دقائق — فإن كانت القائمة فارغة فهذا طبيعي، جرّب لاحقاً.", style = MaterialTheme.typography.bodySmall)
                 Text("• الخوادم المجانية للصفحات العامة فقط — لا تدخل أبداً حسابات أو كلمات سر أو مدفوعات عبرها.", style = MaterialTheme.typography.bodySmall)
                 Text("• بروكسي SOCKS5 نفسه غير مشفّر — ما يحمي المحتوى هو TLS داخل الصفحة (https) فقط.", style = MaterialTheme.typography.bodySmall)
-                Text("• يُعرض هنا فقط ما اجتاز الفحص الصحي (IP الظاهر يساوي IP البروكسي، وزمن < 3 ثوانٍ).", style = MaterialTheme.typography.bodySmall)
+                Text(tr("• يُعرض هنا فقط ما أثبت أنه يعمل: أعاد IP حقيقياً عبر api.ipify.org من خلال البروكسي نفسه. IP الخروج المعروض بجانب كل خادم هو الفعلي وقد يختلف عن IP المدرج."), style = MaterialTheme.typography.bodySmall)
             }
         }
 
         Text(tr("خوادم OpenVPN — VPNGate"), style = MaterialTheme.typography.titleMedium)
         val ovpn = result?.ovpn ?: emptyList()
         if (ovpn.isEmpty()) {
-            Text(tr("لا توجد خوادم OpenVPN في هذه النتيجة — حدّث القائمة."), style = MaterialTheme.typography.bodySmall)
+            val gateState = progress.sources["VPNGate"]
+            Text(
+                when {
+                    loading && gateState == "fetching" -> tr("جارٍ جلب VPNGate…")
+                    gateState != null && gateState.startsWith("failed") ->
+                        tr("VPNGate: ") + sourceStateText(gateState)
+                    else -> tr("لا توجد خوادم OpenVPN في هذه النتيجة — حدّث القائمة.")
+                },
+                style = MaterialTheme.typography.bodySmall
+            )
         }
         ovpn.take(10).forEach { g ->
             Card(Modifier.fillMaxWidth()) {
@@ -544,6 +546,13 @@ fun FreeServersScreen(
                                 if (s.source.isNotEmpty()) trf(" • المصدر: %s", s.source) else "",
                             style = MaterialTheme.typography.bodySmall
                         )
+                        if (s.exitIp.isNotEmpty()) {
+                            Text(
+                                trf("IP الخروج الفعلي: %s", s.exitIp) +
+                                    if (s.exitIp != s.host) tr(" (مختلف عن IP المدرج)") else "",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
                     Button(onClick = {
                         VpnEngineController.connectTun2Socks(ctx, s.host, s.port, "", "", onNeedPermission)

@@ -13,21 +13,33 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** خادم SOCKS5 مجاني تم التحقق منه (IP الظاهر يساوي IP البروكسي
- * وزمن الاستجابة أقل من 3 ثوانٍ). */
-data class FreeSocks5(val host: String, val port: Int, val latencyMs: Long, val source: String = "")
+/** خادم SOCKS5 مجاني أثبت أنه يعمل: أعاد IP حقيقياً عبر
+ * api.ipify.org من خلال البروكسي نفسه. exitIp هو IP الخروج
+ * الفعلي الذي رآه ipify — قد يختلف عن IP المدرج (host) إن
+ * كان للبروكسي مخرج آخر، ويُعرض كما هو بلا ادعاء. */
+data class FreeSocks5(
+    val host: String,
+    val port: Int,
+    val latencyMs: Long,
+    val source: String = "",
+    val exitIp: String = ""
+)
 
 data class FreeServersResult(
     val ovpn: List<GateServer>,
@@ -38,7 +50,9 @@ data class FreeServersResult(
     /** مرشحون في مجموعة الفحص لكل مصدر (بعد إزالة المكررات). */
     val sourceCounts: Map<String, Int> = emptyMap(),
     /** من اجتاز الفحص الصحي لكل مصدر. */
-    val passedBySource: Map<String, Int> = emptyMap()
+    val passedBySource: Map<String, Int> = emptyMap(),
+    /** كم وصل من كل مصدر قبل إزالة المكررات (v1.6). */
+    val fetchedBySource: Map<String, Int> = emptyMap()
 ) {
     fun fetchedAtText(): String {
         val f = SimpleDateFormat("HH:mm yyyy-MM-dd", Locale.getDefault())
@@ -46,8 +60,9 @@ data class FreeServersResult(
     }
 }
 
-/** حالة تقدّم الجلب الحيّة (v1.3): حالة كل مصدر
- * (fetching | done:N | failed) + عدد المفحوصين والعاملين. */
+/** حالة تقدّم الجلب الحيّة: حالة كل مصدر
+ * (fetching | done:N | failed:reason) + عدد المفحوصين
+ * والعاملين. reason: timeout | network | empty | http:CODE. */
 data class FetchProgress(
     val phase: String = "idle",
     val sources: Map<String, String> = emptyMap(),
@@ -56,48 +71,54 @@ data class FetchProgress(
     val working: Int = 0
 )
 
-/** زر «جلب الخوادم المجانية» (v1.3).
+/** نص عربي لحالة مصدر واحد — مشترك بين شاشة «خوادم مجانية»
+ * ونافذة اختيار بروكسي التبويب حتى لا يختلف التفسير. */
+fun sourceStateText(state: String): String = when {
+    state == "fetching" -> tr("جارٍ الجلب…")
+    state.startsWith("done:") -> trf("وصل %s مرشحاً", state.removePrefix("done:"))
+    state == "failed:timeout" -> tr("فشل: مهلة — الشبكة بطيئة أو المصدر لا يرد")
+    state == "failed:network" -> tr("فشل: شبكة — قد يكون المصدر محجوباً على هذه الشبكة")
+    state == "failed:empty" -> tr("وصل فارغاً — لا مرشحين")
+    state.startsWith("failed:http:") -> trf("فشل: HTTP %s", state.removePrefix("failed:http:"))
+    state == "failed" -> tr("فشل الجلب")
+    else -> state
+}
+
+/** زر «جلب الخوادم المجانية» (أُصلح في v1.6).
  *
- * يجلب بالتوازي فعلاً: (أ) قائمة VPNGate OpenVPN عبر
- * VpnGateStore (المصدر الأساسي + مرآة jsDelivr، مع تخزين
- * محلي)؛ (ب) قوائم SOCKS5 مجانية من ProxyScrape v4 و
- * Geonode و TheSpeedX و monosans — الأربعة معاً بـ async
- * (مهلة اتصال 8 ثوانٍ وقراءة 10 ثوانٍ لكل مصدر بدل
- * 15+20 ثانية متسلسلة)، ثم تُفحص صحتها بالتزامن: GET إلى
- * https://api.ipify.org عبر كل مرشح (مهلة 10 ثوانٍ،
- * والتحقق من الشهادة مفعّل افتراضياً في
- * HttpsURLConnection)، ويُحتفظ فقط بمن يعيد IP يساوي IP
- * البروكسي نفسه وزمن استجابة < 3 ثوانٍ — أفضل 10، مع
- * إيقاف مبكر: يتوقف الفحص فور العثور على 10 خوادم عاملة.
- * اسم المصدر يُحفظ مع كل خادم ويُعرض بجانبه.
+ * تشخيص v1.5 على هاتف عبد (بيانات هاتف، الأردن): القسمان
+ * فارغان معاً والجلب «يتعطل». الأسباب في الكود:
+ * 1) جلب VPNGate حاجب (blocking) بمهلة اتصال 20 ث وقراءة
+ *    90 ث لكل مصدر متسلسلاً (أساسي ثم مرآة) — حتى ~220 ث —
+ *    وwithTimeoutOrNull(60 ث) لا يقاطع IO حاجباً أصلاً،
+ *    فعلق مؤشر التحميل دقائق. ونتيجة VPNGate لم تُنشر إلا
+ *    بعد انتهاء فحص SOCKS5 كله.
+ * 2) قائمة VPNGate فارغة التحليل كانت تُقبل وتكتب فوق
+ *    المخزّن الجيد فتمسحه.
+ * 3) أخطاء المصادر تُبتلع (null صامت) فبدا الفراغ بلا سبب.
+ * 4) قائمتا GitHub الخام بلا مرآة — حجب raw يقتل مصدرين.
+ * 5) فحص 40 مرشحاً دفعة واحدة على بيانات هاتف يخنق
+ *    الشبكة، ومعيار ip == host و< 3 ثوانٍ رفض عاملين
+ *    فعلاً (قياس تاريخي 0/40 و0/404).
  *
- * تقدّم حي: حالة كل مصدر وعدد المفحوصين والعاملين تُعرض
- * أثناء الجلب، والنتائج المخزّنة تظهر فوراً قبل اكتماله،
- * ونتائج SOCKS تُنشر فور فحصها دون انتظار VPNGate، وزر
- * الإلغاء يوقف الجلب فعلاً ويُبقي ما نُشر.
- *
- * نتيجة قياس حقيقية (2026-12-07، من جهاز البناء — فاحص
- * SOCKS5 مستقل يطابق فحص التطبيق): 0 من 40 مرشحاً عمل في
- * كل مصدر (ProxyScrape 0/40، TheSpeedX 0/40، monosans
- * 0/40) — قوائم SOCKS5 المجانية الآن شبه فارغة من الخوادم
- * الحقيقية (أغلبها يرد ببايتات غير SOCKS5 أو يقطع الاتصال
- * عند المصافحة). لذلك الشاشة تعرض «لم يُعثر على خادم
- * يعمل» بصراحة بدل عرض خوادم غير مُتحقق منها. PubProxy
- * غير موصول: لم يُتحقق من نقطة نهايته (فشل الجلب بخطأ
- * شبكة من بيئة البناء).
+ * إصلاحات v1.6: قسما VPNGate وSOCKS5 يُنشران كلٌّ فور
+ * وصوله مستقلاً؛ مهلات وحدّ زمني صارم لكل مصدر مع مرايا
+ * jsDelivr وإعادة محاولة؛ سبب فشل لكل مصدر في الواجهة؛
+ * مرشحون 64 بسقف تزامن 12 ونتائج تدريجية وإيقاف مبكر عند
+ * 10 عاملة؛ معيار الفحص صار «أعاد IP حقيقياً عبر ipify»
+ * مع عرض IP الخروج الفعلي — لا يُسمّى غير المُتحقق مُتحققاً.
+ * النتيجة الفارغة لا تمسح قسماً مخزّناً غير فارغ أبداً.
  *
  * الجلب يدوي فقط بزر الضغط — لا جلب في الخلفية. النتائج
  * تُخزَّن في filesDir/free-servers.json. */
 object FreeServers {
     private const val FILE = "free-servers.json"
-    private const val MAX_CANDIDATES = 40
+    private const val MAX_CANDIDATES = 64
     private const val MAX_WORKING = 10
-    private const val MAX_LATENCY_MS = 3000L
-    /** مهلة جلب VPNGate الكلية (الأساسي ثم المرآة) — بعده
-     * تُنشر نتائج SOCKS وحدها وتُستخدم ذاكرة VPNGate. */
-    private const val VPNGATE_TIMEOUT_MS = 60_000L
+    private const val CHECK_CONCURRENCY = 12
+    private const val CHECK_TIMEOUT_MS = 7000
 
-    private val sourceNames = listOf("ProxyScrape", "Geonode", "TheSpeedX", "monosans")
+    private val socksSourceNames = listOf("ProxyScrape", "Geonode", "TheSpeedX", "monosans")
 
     var loading by mutableStateOf(false)
         private set
@@ -110,6 +131,18 @@ object FreeServers {
 
     private var fetchJob: Job? = null
     private val progressLock = Any()
+    private val publishLock = Any()
+
+    /** جيل الجلب: يزيد مع كل بدء/إلغاء حتى لا ينشر جلب قديم
+     * (IO حاجب لا يُلغى فوراً) فوق نتيجة جلب أحدث. */
+    @Volatile private var fetchGeneration = 0
+
+    /** أسباب فشل المصادر في الجلب الأخير (مصدر ← سبب) لشرح
+     * الفراغ بدل رسالة واحدة غامضة. */
+    private val lastFailures = LinkedHashMap<String, String>()
+    private var lastChecked = 0
+    private var keptOldSocks = false
+    private var keptOldGate = false
 
     private fun updateProgress(transform: (FetchProgress) -> FetchProgress) {
         synchronized(progressLock) { fetchProgress = transform(fetchProgress) }
@@ -120,8 +153,10 @@ object FreeServers {
         if (lastResult == null) lastResult = loadCached(ctx)
     }
 
-    /** يوقف الجلب الجاري فعلاً ويُبقي ما نُشر من نتائج. */
+    /** يوقف الجلب الجاري ويُبقي ما نُشر من نتائج. IO الحاجب
+     * قد يكمل في الخلفية لكن جيله صار قديماً فلا ينشر شيئاً. */
     fun cancelFetch() {
+        fetchGeneration++
         fetchJob?.cancel()
         fetchJob = null
         loading = false
@@ -160,7 +195,8 @@ object FreeServers {
                         host = s.optString("host"),
                         port = s.optInt("port"),
                         latencyMs = s.optLong("latencyMs"),
-                        source = s.optString("source", "")
+                        source = s.optString("source", ""),
+                        exitIp = s.optString("exitIp", "")
                     )
                 }
             }
@@ -181,7 +217,8 @@ object FreeServers {
                 checkedCount = o.optInt("checkedCount"),
                 workingCount = o.optInt("workingCount"),
                 sourceCounts = readCounts("sourceCounts"),
-                passedBySource = readCounts("passedBySource")
+                passedBySource = readCounts("passedBySource"),
+                fetchedBySource = readCounts("fetchedBySource")
             )
         }.getOrNull()
     }
@@ -191,112 +228,226 @@ object FreeServers {
         loading = true
         lastError = ""
         showCached(ctx)
+        synchronized(lastFailures) { lastFailures.clear() }
+        lastChecked = 0
+        keptOldSocks = false
+        keptOldGate = false
+        val gen = ++fetchGeneration
         fetchProgress = FetchProgress(
             phase = "fetching",
-            sources = sourceNames.associateWith { "fetching" }
+            sources = (listOf("VPNGate") + socksSourceNames).associateWith { "fetching" }
         )
         fetchJob = scope.launch {
             try {
-                // VPNGate بالتوازي مع قوائم SOCKS — لا يوقفها بعد اليوم.
-                val ovpnDeferred = async(Dispatchers.IO) {
-                    withTimeoutOrNull(VPNGATE_TIMEOUT_MS) { VpnGateStore.fetch(ctx) }
+                coroutineScope {
+                    // القسمان بالتوازي وكلٌّ يُنشر فور وصوله —
+                    // VPNGate لا ينتظر فحص SOCKS5 بعد اليوم.
+                    val gate = async(Dispatchers.IO) { fetchGateSection(ctx, gen) }
+                    val socks = async { fetchSocksSection(ctx, gen) }
+                    gate.await()
+                    socks.await()
                 }
-                val (fetch, working) = fetchAndCheckSocks()
-                val socksResult = FreeServersResult(
-                    ovpn = lastResult?.ovpn ?: emptyList(),
-                    socks5 = working,
-                    fetchedAt = System.currentTimeMillis(),
-                    checkedCount = fetch.candidates.size,
-                    workingCount = working.size,
-                    sourceCounts = fetch.perSource,
-                    passedBySource = working.groupingBy { it.source }.eachCount()
-                )
-                // نتائج SOCKS تُنشر فوراً دون انتظار VPNGate.
-                lastResult = socksResult
-                saveCached(ctx, socksResult)
-                val ovpn = ovpnDeferred.await()
-                if (ovpn != null) {
-                    val merged = socksResult.copy(ovpn = ovpn)
-                    lastResult = merged
-                    saveCached(ctx, merged)
-                }
-                updateProgress { it.copy(phase = "done") }
-                val final = lastResult
-                if (final != null && final.ovpn.isEmpty() && final.socks5.isEmpty()) {
-                    lastError = "لم يُعثر على أي خادم يعمل الآن — جرّب لاحقاً"
+                if (gen == fetchGeneration) {
+                    updateProgress { it.copy(phase = "done") }
+                    lastError = composeError()
                 }
             } catch (e: CancellationException) {
                 updateProgress { it.copy(phase = "cancelled") }
                 throw e
             } catch (e: Exception) {
-                lastError = e.message ?: e.javaClass.simpleName
+                if (gen == fetchGeneration) {
+                    lastError = e.message ?: e.javaClass.simpleName
+                    updateProgress { it.copy(phase = "failed") }
+                }
                 android.util.Log.e("FreeServers", "fetchAll failed", e)
-                updateProgress { it.copy(phase = "failed") }
             } finally {
-                loading = false
-                fetchJob = null
+                if (gen == fetchGeneration) {
+                    loading = false
+                    fetchJob = null
+                }
             }
         }
     }
 
-    /** جلب SOCKS5 فقط (v1.6) — لنافذة اختيار بروكسي التبويب.
-     * يعيد استخدام fetchSocksCandidates + checkCandidates نفسها
-     * (لا تكرار لمنطق الجلب/الفحص)، ويحتفظ بقائمة OpenVPN
-     * المحفوظة/الأخيرة كما هي. */
+    /** جلب SOCKS5 فقط — لنافذة اختيار بروكسي التبويب.
+     * نفس مسار الجلب والفحص، ويحتفظ بقسم OpenVPN كما هو. */
     fun fetchSocksOnly(ctx: Context, scope: CoroutineScope) {
         if (loading) return
         loading = true
         lastError = ""
         showCached(ctx)
-        val prevOvpn = lastResult?.ovpn
+        synchronized(lastFailures) { lastFailures.clear() }
+        lastChecked = 0
+        keptOldSocks = false
+        keptOldGate = false
+        val gen = ++fetchGeneration
         fetchProgress = FetchProgress(
             phase = "fetching",
-            sources = sourceNames.associateWith { "fetching" }
+            sources = socksSourceNames.associateWith { "fetching" }
         )
         fetchJob = scope.launch {
             try {
-                val (fetch, working) = fetchAndCheckSocks()
-                val result = FreeServersResult(
-                    ovpn = prevOvpn ?: loadCached(ctx)?.ovpn ?: emptyList(),
-                    socks5 = working,
-                    fetchedAt = System.currentTimeMillis(),
-                    checkedCount = fetch.candidates.size,
-                    workingCount = working.size,
-                    sourceCounts = fetch.perSource,
-                    passedBySource = working.groupingBy { it.source }.eachCount()
-                )
-                lastResult = result
-                saveCached(ctx, result)
-                updateProgress { it.copy(phase = "done") }
-                if (result.socks5.isEmpty()) {
-                    lastError = "لا توجد خوادم مجانية تعمل الآن — جرّب لاحقاً"
+                fetchSocksSection(ctx, gen)
+                if (gen == fetchGeneration) {
+                    updateProgress { it.copy(phase = "done") }
+                    lastError = composeError()
                 }
             } catch (e: CancellationException) {
                 updateProgress { it.copy(phase = "cancelled") }
                 throw e
             } catch (e: Exception) {
-                lastError = e.message ?: e.javaClass.simpleName
+                if (gen == fetchGeneration) {
+                    lastError = e.message ?: e.javaClass.simpleName
+                    updateProgress { it.copy(phase = "failed") }
+                }
                 android.util.Log.e("FreeServers", "fetchSocksOnly failed", e)
-                updateProgress { it.copy(phase = "failed") }
             } finally {
-                loading = false
-                fetchJob = null
+                if (gen == fetchGeneration) {
+                    loading = false
+                    fetchJob = null
+                }
             }
         }
     }
 
-    /** جلب القوائم الأربع بالتوازي ثم فحص المرشحين مع إيقاف
-     * مبكر عند 10 عاملة — المسار المشترك لـ fetchAll و
-     * fetchSocksOnly. */
-    private suspend fun fetchAndCheckSocks(): Pair<SocksFetch, List<FreeSocks5>> {
+    /** قسم VPNGate: يُنشر فور وصوله. الفارغ لا يمسح مخزّناً
+     * غير فارغ، والفشل يُسجَّل بسبب لكل محاولة. */
+    private fun fetchGateSection(ctx: Context, gen: Int) {
+        val detailed = VpnGateStore.fetchDetailed(ctx)
+        if (gen != fetchGeneration) return
+        if (detailed.servers.isNotEmpty()) {
+            updateProgress {
+                it.copy(sources = it.sources + ("VPNGate" to "done:${detailed.servers.size}"))
+            }
+            publish(ctx, gen) { base ->
+                (base ?: emptyResult()).copy(
+                    ovpn = detailed.servers,
+                    fetchedAt = System.currentTimeMillis()
+                )
+            }
+        } else {
+            val reason = detailed.failures.lastOrNull()?.second ?: "network"
+            updateProgress {
+                it.copy(sources = it.sources + ("VPNGate" to "failed:$reason"))
+            }
+            synchronized(lastFailures) {
+                detailed.failures.forEach { (label, r) ->
+                    lastFailures["VPNGate ($label)"] = r
+                }
+            }
+            if (lastResult?.ovpn?.isNotEmpty() == true) keptOldGate = true
+        }
+    }
+
+    /** قسم SOCKS5: جلب القوائم بالتوازي (مع مرايا) ثم فحص
+     * تدريجي النشر بسقف تزامن وإيقاف مبكر عند 10 عاملة. */
+    private suspend fun fetchSocksSection(ctx: Context, gen: Int) {
         val fetch = fetchSocksCandidates { src, state ->
-            updateProgress { it.copy(sources = it.sources + (src to state)) }
+            if (gen == fetchGeneration) {
+                updateProgress { it.copy(sources = it.sources + (src to state)) }
+            }
         }
-        updateProgress { it.copy(phase = "checking", totalCandidates = fetch.candidates.size) }
-        val working = checkCandidates(fetch.candidates) { checked, workingCount ->
-            updateProgress { it.copy(checked = checked, working = workingCount) }
+        synchronized(lastFailures) { lastFailures.putAll(fetch.failures) }
+        if (gen == fetchGeneration) {
+            updateProgress {
+                it.copy(phase = "checking", totalCandidates = fetch.candidates.size)
+            }
         }
-        return fetch to working
+        val previousSocks = lastResult?.socks5 ?: emptyList()
+        val working = checkCandidates(
+            fetch.candidates,
+            onProgress = { checked, workingCount ->
+                if (gen == fetchGeneration) {
+                    updateProgress { it.copy(checked = checked, working = workingCount) }
+                }
+            },
+            onWorking = { partial ->
+                // نشر تدريجي: العاملة تظهر أولاً بأول.
+                publish(ctx, gen) { base ->
+                    (base ?: emptyResult()).copy(
+                        socks5 = partial,
+                        fetchedAt = System.currentTimeMillis(),
+                        checkedCount = fetch.candidates.size,
+                        workingCount = partial.size,
+                        sourceCounts = fetch.perSource,
+                        passedBySource = partial.groupingBy { it.source }.eachCount(),
+                        fetchedBySource = fetch.fetchedPerSource
+                    )
+                }
+            }
+        )
+        lastChecked = fetch.candidates.size
+        if (working.isEmpty()) {
+            // فارغ لا يمسح مخزّناً غير فارغ — يُبقى ويُشرح.
+            if (previousSocks.isNotEmpty()) keptOldSocks = true
+            publish(ctx, gen) { base ->
+                val b = base ?: emptyResult()
+                b.copy(
+                    socks5 = if (previousSocks.isNotEmpty()) previousSocks else emptyList(),
+                    checkedCount = fetch.candidates.size,
+                    workingCount = if (previousSocks.isNotEmpty()) previousSocks.size else 0,
+                    sourceCounts = fetch.perSource,
+                    passedBySource = if (previousSocks.isNotEmpty()) {
+                        previousSocks.groupingBy { it.source }.eachCount()
+                    } else {
+                        emptyMap()
+                    },
+                    fetchedBySource = fetch.fetchedPerSource
+                )
+            }
+        }
+    }
+
+    private fun emptyResult() = FreeServersResult(
+        ovpn = emptyList(),
+        socks5 = emptyList(),
+        fetchedAt = System.currentTimeMillis(),
+        checkedCount = 0,
+        workingCount = 0
+    )
+
+    /** نشر مدمج آمن: يحفظ القسم الآخر كما هو، ولا ينشر جيل
+     * قديم فوق جلب أحدث. */
+    private fun publish(
+        ctx: Context,
+        gen: Int,
+        transform: (FreeServersResult?) -> FreeServersResult
+    ) {
+        synchronized(publishLock) {
+            if (gen != fetchGeneration) return
+            val merged = transform(lastResult)
+            lastResult = merged
+            saveCached(ctx, merged)
+        }
+    }
+
+    /** شرح الفراغ: سبب لكل مصدر فاشل + عدّادات، بدل رسالة
+     * واحدة غامضة. فارغ إن نجح كل شيء ووجد عاملة. */
+    private fun composeError(): String {
+        val parts = ArrayList<String>()
+        val failures = synchronized(lastFailures) { LinkedHashMap(lastFailures) }
+        failures.forEach { (source, reason) ->
+            parts += "$source: ${sourceStateText("failed:$reason")}"
+        }
+        val result = lastResult
+        if (result != null && result.socks5.isEmpty() && lastChecked > 0) {
+            parts += trf(
+                "لم يعمل أي بروكسي SOCKS5 من %s مرشحاً فُحص — القوائم المجانية شبه ميتة، جرّب لاحقاً أو استخدم WARP أو VPNGate.",
+                lastChecked
+            )
+        }
+        if (keptOldSocks) {
+            parts += tr("التحديث لم يجد بروكسياً عاملاً — المعروض هو نتيجة سابقة محفوظة.")
+        }
+        if (keptOldGate) {
+            parts += tr("جلب VPNGate فشل هذه المرة — المعروض قائمة سابقة محفوظة.")
+        }
+        if (parts.isEmpty() && result != null &&
+            result.ovpn.isEmpty() && result.socks5.isEmpty()
+        ) {
+            parts += tr("لم يُعثر على أي خادم يعمل الآن — جرّب لاحقاً")
+        }
+        return parts.joinToString("\n")
     }
 
     private fun saveCached(ctx: Context, r: FreeServersResult) {
@@ -327,6 +478,7 @@ object FreeServers {
                         put("port", s.port)
                         put("latencyMs", s.latencyMs)
                         put("source", s.source)
+                        put("exitIp", s.exitIp)
                     })
                 }
                 put("socks5", sArr)
@@ -337,12 +489,13 @@ object FreeServers {
                 }
                 writeCounts("sourceCounts", r.sourceCounts)
                 writeCounts("passedBySource", r.passedBySource)
+                writeCounts("fetchedBySource", r.fetchedBySource)
             }
             File(ctx.filesDir, FILE).writeText(o.toString())
         }
     }
 
-    // ---------- مصادر SOCKS5 (v1.7: 4 مصادر) ----------
+    // ---------- مصادر SOCKS5 ----------
 
     /** مرشح مع مصدره — يُعرض اسم المصدر بجانب كل خادم يعمل. */
     data class SocksCandidate(val hostPort: String, val source: String)
@@ -350,7 +503,11 @@ object FreeServers {
     private data class SocksFetch(
         val candidates: List<SocksCandidate>,
         /** مرشحون في مجموعة الفحص لكل مصدر (بعد إزالة المكررات). */
-        val perSource: Map<String, Int>
+        val perSource: Map<String, Int>,
+        /** كم وصل من كل مصدر قبل إزالة المكررات. */
+        val fetchedPerSource: Map<String, Int>,
+        /** سبب فشل كل مصدر فاشل (timeout/network/empty/http:CODE). */
+        val failures: Map<String, String>
     )
 
     private const val URL_PROXYSCRAPE =
@@ -359,22 +516,33 @@ object FreeServers {
     private const val URL_GEONODE =
         "https://proxylist.geonode.com/api/proxy-list" +
         "?limit=100&page=1&sort_by=lastChecked&sort_type=desc&protocols=socks5"
-    /** TheSpeedX/PROXY-List — نص عادي ip:port (SOCKS5 فقط؛
-     * مُتحقق منه 2026-12-07: 3446 سطراً، كثير منها مكرر). */
+    /** TheSpeedX/PROXY-List — نص ip:port؛ مرآة jsDelivr احتياط
+     * إن حُجب raw.githubusercontent.com (مُتحقق حياً 2026-12-14:
+     * المرآة تعمل، لقطة مختلفة عن raw لكنها صالحة). */
     private const val URL_THESPEEDX =
         "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt"
-    /** monosans/proxy-list — نص عادي host:port (SOCKS5 فقط؛
-     * مُتحقق منه 2026-12-07: 282 سطراً، وبعضها بصيغة
-     * user:pass@host:port فيُتخطى — فاحصنا بلا مصادقة).
-     * مخطط JSON موثّق في README (protocol/host/port/username/
-     * password/timeout/exit_ip) لكن ملف socks5.txt أبسط
-     * وأصغر، وهو SOCKS5 حصراً أصلاً. */
+    private const val URL_THESPEEDX_MIRROR =
+        "https://cdn.jsdelivr.net/gh/TheSpeedX/PROXY-List@master/socks5.txt"
+    /** monosans/proxy-list — نص host:port وبعض أسطره بصيغة
+     * user:pass@host:port فتُتخطى (فاحصنا بلا مصادقة).
+     * مرآة jsDelivr احتياط (مُتحقق حياً 2026-12-14). */
     private const val URL_MONOSANS =
         "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt"
-    // PubProxy: لم يُتحقق منه — جلب
-    // https://pubproxy.com/api/proxy?limit=5&format=json&type=socks5
-    // فشل بخطأ شبكة (DNS/مهلة) من بيئة البناء 2026-12-07 ولم
-    // يُعاد المحاولة، فهو غير موصول عمداً بدل تخمين نقطة نهاية.
+    private const val URL_MONOSANS_MIRROR =
+        "https://cdn.jsdelivr.net/gh/monosans/proxy-list@main/proxies/socks5.txt"
+
+    private data class SourceDef(
+        val name: String,
+        val urls: List<String>,
+        val geonode: Boolean = false
+    )
+
+    private val sourceDefs = listOf(
+        SourceDef("ProxyScrape", listOf(URL_PROXYSCRAPE)),
+        SourceDef("Geonode", listOf(URL_GEONODE), geonode = true),
+        SourceDef("TheSpeedX", listOf(URL_THESPEEDX, URL_THESPEEDX_MIRROR)),
+        SourceDef("monosans", listOf(URL_MONOSANS, URL_MONOSANS_MIRROR))
+    )
 
     private fun parseIpPortList(body: String?): List<String> {
         if (body == null) return emptyList()
@@ -397,7 +565,10 @@ object FreeServers {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
                     val ip = o.optString("ip")
-                    val port = o.optInt("port", 0)
+                    // port في استجابة Geonode نص لا رقم (مُتحقق
+                    // حياً 2026-12-14: "port":"57554") — يُحوَّل
+                    // صراحة بدل الاعتماد على إكراه optInt.
+                    val port = o.optString("port").toIntOrNull() ?: o.optInt("port", 0)
                     if (ip.isNotEmpty() && port > 0) out += "$ip:$port"
                 }
             }
@@ -405,39 +576,44 @@ object FreeServers {
         return out
     }
 
-    /** جلب المرشحين من كل المصادر بالتوازي (v1.3): الأربعة
-     * معاً بـ async — كان متسلسلاً فبلغت المهلات وحدها
-     * حتى 140 ثانية. يُبلَّغ عن كل مصدر فور اكتماله
-     * (done:N أو failed)، ثم تُزال المكررات عبر كل المصادر
-     * (أول مصدر يرى العنوان يكسبه)، ثم تُخلط القوائم
-     * بالتناوب حتى MAX_CANDIDATES حتى يحصل كل مصدر على
-     * حصة عادلة من الفحص بدل أن يملأ مصدر واحد القائمة كلها. */
+    /** جلب المرشحين من كل المصادر بالتوازي، ولكل مصدر مرآته
+     * احتياطاً عند الفشل أو الفراغ. يُبلَّغ عن كل مصدر فور
+     * اكتماله (done:N أو failed:reason)، ثم تُزال المكررات
+     * وتُخلط القوائم بالتناوب حتى MAX_CANDIDATES. */
     private suspend fun fetchSocksCandidates(
         onSource: (String, String) -> Unit
     ): SocksFetch = coroutineScope {
-        val jobs = listOf(
-            "ProxyScrape" to URL_PROXYSCRAPE,
-            "Geonode" to URL_GEONODE,
-            "TheSpeedX" to URL_THESPEEDX,
-            "monosans" to URL_MONOSANS
-        ).map { (src, url) ->
+        val jobs = sourceDefs.map { def ->
             async(Dispatchers.IO) {
-                val body = fetchText(url)
-                val list = if (body == null) {
-                    emptyList()
-                } else if (src == "Geonode") {
-                    parseGeonode(body)
-                } else {
-                    parseIpPortList(body)
+                var list: List<String> = emptyList()
+                var reason = "network"
+                for (url in def.urls) {
+                    val (body, failReason) = fetchTextDetailed(url)
+                    if (body == null) {
+                        reason = failReason ?: "network"
+                        continue
+                    }
+                    list = if (def.geonode) parseGeonode(body) else parseIpPortList(body)
+                    if (list.isNotEmpty()) break
+                    reason = "empty"
                 }
-                // فشل الجلب نفسه (شبكة/مهلة) يُميَّز عن قائمة
-                // فارغة مشروعة — كلاهما صفر مرشحين لكن الأول خطأ.
-                onSource(src, if (body == null) "failed" else "done:${list.size}")
-                src to list
+                if (list.isEmpty()) {
+                    onSource(def.name, "failed:$reason")
+                    Triple(def.name, emptyList<String>(), reason)
+                } else {
+                    onSource(def.name, "done:${list.size}")
+                    Triple(def.name, list, null)
+                }
             }
         }
         val perSourceLists = LinkedHashMap<String, List<String>>()
-        jobs.awaitAll().forEach { (src, list) -> perSourceLists[src] = list }
+        val fetchedPerSource = LinkedHashMap<String, Int>()
+        val failures = LinkedHashMap<String, String>()
+        jobs.awaitAll().forEach { (src, list, failReason) ->
+            perSourceLists[src] = list
+            fetchedPerSource[src] = list.size
+            if (failReason != null) failures[src] = failReason
+        }
         val seen = LinkedHashSet<String>()
         val deduped = LinkedHashMap<String, MutableList<String>>()
         for ((src, list) in perSourceLists) {
@@ -463,52 +639,77 @@ object FreeServers {
                 }
             }
         }
-        SocksFetch(out, out.groupingBy { it.source }.eachCount())
+        SocksFetch(
+            candidates = out,
+            perSource = out.groupingBy { it.source }.eachCount(),
+            fetchedPerSource = fetchedPerSource,
+            failures = failures
+        )
     }
 
-    /** مهلة أقصر (v1.3): اتصال 8 ثوانٍ وقراءة 10 ثوانٍ —
-     * كانت 15 + 20 ثانية لكل مصدر متسلسلاً. */
-    private fun fetchText(url: String): String? = runCatching {
-        val conn = URL(url).openConnection()
-        conn.connectTimeout = 8_000
-        conn.readTimeout = 10_000
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36")
-        conn.getInputStream().bufferedReader().use { it.readText() }
-    }.getOrNull()
+    /** جلب نص مع سبب فشل صريح بدل null صامت (v1.6):
+     * يعيد (النص، null) أو (null، سبب) حيث السبب
+     * timeout | network | empty | http:CODE. */
+    private fun fetchTextDetailed(url: String): Pair<String?, String?> {
+        return try {
+            val conn = URL(url).openConnection() as HttpURLConnection
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 12_000
+            conn.setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36"
+            )
+            val code = conn.responseCode
+            if (code != 200) {
+                conn.disconnect()
+                return null to "http:$code"
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+            if (body.isBlank()) null to "empty" else body to null
+        } catch (e: SocketTimeoutException) {
+            null to "timeout"
+        } catch (e: Exception) {
+            null to "network"
+        }
+    }
 
     // ---------- الفحص الصحي ----------
 
-    /** فحص المرشحين بالتزامن مع إيقاف مبكر (v1.3): يتوقف
-     * فور العثور على MAX_WORKING خوادم عاملة ويلغي باقي
-     * الفحوص — كان ينتظر كل المرشحين الأربعين ثم يأخذ
-     * أفضل 10. يُبلَّغ عن كل نتيجة فور وصولها. */
+    /** فحص المرشحين بسقف تزامن ونشر تدريجي وإيقاف مبكر
+     * (v1.6): 12 فحصاً متزامناً كحد أقصى (40 دفعة واحدة على
+     * بيانات هاتف كانت تخنق الشبكة فتنتهي مهلاتها)، وكل
+     * عاملة تُنشر فوراً، ويتوقف عند MAX_WORKING.
+     * المعيار: أعاد ipify IP حقيقياً عبر البروكسي — إثبات
+     * عمل فعلي؛ IP الخروج يُحفظ ويُعرض كما هو. */
     private suspend fun checkCandidates(
         candidates: List<SocksCandidate>,
-        onProgress: (Int, Int) -> Unit
+        onProgress: (Int, Int) -> Unit,
+        onWorking: (List<FreeSocks5>) -> Unit
     ): List<FreeSocks5> = coroutineScope {
         if (candidates.isEmpty()) return@coroutineScope emptyList()
         val channel = Channel<FreeSocks5?>(Channel.UNLIMITED)
+        val semaphore = Semaphore(CHECK_CONCURRENCY)
         val jobs = candidates.map { cand ->
             async(Dispatchers.IO) {
-                val parts = cand.hostPort.split(":")
-                if (parts.size != 2) {
-                    channel.send(null)
-                    return@async
-                }
-                val host = parts[0]
-                val port = parts[1].toIntOrNull() ?: run {
-                    channel.send(null)
-                    return@async
-                }
-                val t0 = SystemClock.elapsedRealtime()
-                val ip = IpCheck.fetchViaSocks(host, port)
-                val dt = SystemClock.elapsedRealtime() - t0
-                // يُقبل فقط من يعيد IP يساوي IP البروكسي نفسه
-                // وبزمن أقل من 3 ثوانٍ.
-                if (ip != null && ip == host && dt < MAX_LATENCY_MS) {
-                    channel.send(FreeSocks5(host, port, dt, cand.source))
-                } else {
-                    channel.send(null)
+                semaphore.withPermit {
+                    val parts = cand.hostPort.split(":")
+                    val host = parts.getOrNull(0).orEmpty()
+                    val port = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                    if (parts.size != 2 || host.isBlank() || port <= 0) {
+                        runCatching { channel.send(null) }
+                        return@withPermit
+                    }
+                    val t0 = SystemClock.elapsedRealtime()
+                    val ip = IpCheck.fetchViaSocks(host, port, CHECK_TIMEOUT_MS)
+                    val dt = SystemClock.elapsedRealtime() - t0
+                    if (ip != null) {
+                        runCatching {
+                            channel.send(FreeSocks5(host, port, dt, cand.source, ip))
+                        }
+                    } else {
+                        runCatching { channel.send(null) }
+                    }
                 }
             }
         }
@@ -517,8 +718,12 @@ object FreeServers {
         var checked = 0
         try {
             for (result in channel) {
+                if (!currentCoroutineContext().isActive) break
                 checked++
-                if (result != null) working += result
+                if (result != null) {
+                    working += result
+                    onWorking(working.sortedBy { it.latencyMs })
+                }
                 onProgress(checked, working.size)
                 if (working.size >= MAX_WORKING) break
             }

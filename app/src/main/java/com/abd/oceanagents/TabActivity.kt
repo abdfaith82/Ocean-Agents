@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Lock
@@ -449,6 +450,16 @@ open class TabActivity : ComponentActivity() {
                     addressText = target
                     s.loadUri(target)
                 }
+                // زر «هوم» (v1.6): يعيد التبويب الحالي إلى صفحة
+                // بدء التبويب الجديد نفسها في التطبيق
+                // (https://duckduckgo.com — الافتراضي في
+                // MainActivity وTabStore) — لا رابط مخترع جديد.
+                // يعمل في كل تبويب بما فيه الوضع الخاص لأنه
+                // تحميل عادي في الجلسة نفسها.
+                val goHome: () -> Unit = {
+                    addressText = "https://duckduckgo.com"
+                    s.loadUri("https://duckduckgo.com")
+                }
                 // وضع القراءة السريع (v1.3): about:reader مدعوم
                 // في المحرك نفسه (مُتحقق من libxul.so) — يحوّل
                 // الصفحة الحالية إلى نسخة قراءة نظيفة ويعود منها.
@@ -598,6 +609,12 @@ open class TabActivity : ComponentActivity() {
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(24.dp)
                             )
+                            IconButton(onClick = { goHome() }) {
+                                Icon(
+                                    Icons.Filled.Home,
+                                    contentDescription = tr("الصفحة الرئيسية")
+                                )
+                            }
                             OutlinedTextField(
                                 value = addressText,
                                 onValueChange = { addressText = it },
@@ -836,6 +853,7 @@ open class TabActivity : ComponentActivity() {
                                     ) {
                                         FirefoxMenuAction(Icons.Filled.ArrowBack, "رجوع", canBack) { s.goBack(); showMenu = false }
                                         FirefoxMenuAction(Icons.Filled.ArrowForward, "تقدم", canFwd) { s.goForward(); showMenu = false }
+                                        FirefoxMenuAction(Icons.Filled.Home, tr("الصفحة الرئيسية"), true) { goHome(); showMenu = false }
                                         FirefoxMenuAction(Icons.Filled.Share, "مشاركة", true) {
                                             val send = Intent(Intent.ACTION_SEND).apply {
                                                 type = "text/plain"

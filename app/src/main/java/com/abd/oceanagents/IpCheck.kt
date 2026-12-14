@@ -37,9 +37,12 @@ object IpCheck {
 
     fun fetchDirect(): String? = fetch(null)
 
-    fun fetchViaSocks(host: String, port: Int): String? {
+    /** مهلة قابلة للضبط (v1.6): فحص الخوادم المجانية يستخدم
+     * 7 ثوانٍ — بروكسي يحتاج أكثر من ذلك لإعادة ipify عديم
+     * الفائدة للتصفح أصلاً، والمهلة الأقصر تسرّع الفحص كله. */
+    fun fetchViaSocks(host: String, port: Int, timeoutMs: Int = TIMEOUT_MS): String? {
         if (host.isBlank() || port <= 0) return null
-        return fetch(Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port)))
+        return fetch(Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port)), timeoutMs)
     }
 
     fun fetchForTab(ctx: Context, tab: TabRecord): String? {
@@ -92,7 +95,7 @@ object IpCheck {
         else -> Route.Direct
     }
 
-    private fun fetch(proxy: Proxy?): String? {
+    private fun fetch(proxy: Proxy?, timeoutMs: Int = TIMEOUT_MS): String? {
         return try {
             val conn = if (proxy == null) {
                 URL(URL_IP).openConnection() as HttpURLConnection
@@ -100,8 +103,8 @@ object IpCheck {
                 URL(URL_IP).openConnection(proxy) as HttpURLConnection
             }
             conn.apply {
-                connectTimeout = TIMEOUT_MS
-                readTimeout = TIMEOUT_MS
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
                 setRequestProperty("User-Agent", "Ocean Agents/1.0")
             }
             if (conn.responseCode != 200) return null

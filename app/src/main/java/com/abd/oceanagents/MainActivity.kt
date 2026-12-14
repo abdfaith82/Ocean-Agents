@@ -1277,15 +1277,7 @@ fun SocksPickerDialog(
                     }
                     progress.sources.forEach { (source, state) ->
                         Text(
-                            source + ": " + when {
-                                state == "fetching" -> tr("جارٍ الجلب…")
-                                state == "failed" -> tr("فشل الجلب")
-                                state.startsWith("done:") -> trf(
-                                    "وصل %s مرشحاً",
-                                    state.removePrefix("done:")
-                                )
-                                else -> state
-                            },
+                            source + ": " + sourceStateText(state),
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -1323,7 +1315,8 @@ fun SocksPickerDialog(
                             Text("${s.host}:${s.port}", style = MaterialTheme.typography.titleMedium)
                             Text(
                                 "زمن الاستجابة: ${s.latencyMs}ms" +
-                                    if (s.source.isNotEmpty()) " • المصدر: ${s.source}" else "",
+                                    if (s.source.isNotEmpty()) " • المصدر: ${s.source}" else "" +
+                                    if (s.exitIp.isNotEmpty()) " • IP الخروج: ${s.exitIp}" else "",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }

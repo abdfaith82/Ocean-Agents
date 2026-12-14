@@ -74,52 +74,116 @@ data class GateServer(
  *   UDP تستمع على منافذ عشوائية فإعادة كتابة proto وحدها تكسرها.
  *   تفضيل TCP يتم عند الاختيار (أفضل TCP أولاً) لا بتعديل الإعداد.
  */
+/** نتيجة جلب VPNGate المفصّلة (v1.6): الخوادم + المصدر الذي
+ * نجح + سبب كل محاولة فاشلة (label to reason) لشرح الفراغ. */
+data class GateFetchResult(
+    val servers: List<GateServer>,
+    val source: String,
+    val failures: List<Pair<String, String>>
+)
+
 object VpnGateStore {
     const val PRIMARY_URL = "https://www.vpngate.net/api/iphone/"
     const val MIRROR_URL =
         "https://cdn.jsdelivr.net/gh/GeorgeXie2333/vpngate-list-mirror@main/data/vpngate.csv"
+    const val MIRROR_LATEST_URL =
+        "https://cdn.jsdelivr.net/gh/GeorgeXie2333/vpngate-list-mirror@latest/data/vpngate.csv"
     private const val CACHE_FILE = "vpngate.csv"
+
+    /** حدّ زمني صارم لكل محاولة (v1.6): كان الاتصال 20 ث
+     * والقراءة 90 ث خمولاً لكل مصدر متسلسلاً — حتى ~220 ث
+     * على بيانات هاتف بطيئة، وwithTimeoutOrNull في المتصل
+     * لا يقاطع IO حاجباً فعلق الجلب كله. الآن: اتصال 8 ث،
+     * خمول قراءة 15 ث، وسقف كلي 35 ث للمحاولة يُفحص أثناء
+     * القراءة سطراً بسطر فيُقطع التقطير البطيء. */
+    private const val CONNECT_TIMEOUT_MS = 8_000
+    private const val READ_TIMEOUT_MS = 15_000
+    private const val ATTEMPT_DEADLINE_MS = 35_000L
 
     fun cached(ctx: Context): List<GateServer> = runCatching {
         val f = File(ctx.filesDir, CACHE_FILE)
         if (!f.exists()) emptyList() else parseCsv(f.readText())
     }.getOrDefault(emptyList())
 
-    /** يجلب من الشبكة (الأساسي ثم المرآة) ويحفظ نسخة؛ null عند فشل المصدرين. */
-    fun fetch(ctx: Context): List<GateServer>? {
-        val result = fetchIncremental(PRIMARY_URL) ?: fetchIncremental(MIRROR_URL) ?: return null
-        runCatching { File(ctx.filesDir, CACHE_FILE).writeText(result.second) }
-        return result.first
+    /** يجلب من الشبكة ويحفظ نسخة؛ null عند فشل كل المحاولات.
+     * واجهة قديمة لـ RelayViewModel وVpnController. */
+    fun fetch(ctx: Context): List<GateServer>? =
+        fetchDetailed(ctx).servers.ifEmpty { null }
+
+    /** ترتيب المحاولات (v1.6): الأساسي ← مرآة jsDelivr
+     * (@main) ← مرآة jsDelivr (@latest) ← إعادة الأساسي مرة
+     * واحدة. كلها مُتحقق منها حياً 2026-12-14. التحليل الفارغ
+     * فشلٌ لا نجاح — لا يُقبل ولا يكتب فوق مخزّن جيد أبداً. */
+    fun fetchDetailed(ctx: Context): GateFetchResult {
+        val attempts = listOf(
+            "vpngate.net" to PRIMARY_URL,
+            "jsDelivr @main" to MIRROR_URL,
+            "jsDelivr @latest" to MIRROR_LATEST_URL,
+            "vpngate.net (retry)" to PRIMARY_URL
+        )
+        val failures = ArrayList<Pair<String, String>>()
+        for ((label, url) in attempts) {
+            val (servers, raw, reason) = fetchIncremental(url)
+            if (servers.isNotEmpty()) {
+                runCatching { File(ctx.filesDir, CACHE_FILE).writeText(raw) }
+                return GateFetchResult(servers, label, failures)
+            }
+            failures += label to (reason ?: "network")
+        }
+        return GateFetchResult(emptyList(), "", failures)
     }
 
-    /** يجلب ويحلّل سطراً بسطر أثناء القراءة (v1.5: بلا readText
-     * كامل — الاستجابة ~1.3 ميغا)؛ يعيد القائمة + النص الخام
-     * لحفظه في vpngate.csv كما هو. null إن لم يكن 200 أو لم
-     * يحتوِ النص على ترويسة الإعدادات. */
-    private fun fetchIncremental(url: String): Pair<List<GateServer>, String>? = runCatching {
-        val c = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20000
-            readTimeout = 90000
-            setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36"
-            )
-        }
-        if (c.responseCode != 200) return null
-        val out = ArrayList<GateServer>()
-        val raw = StringBuilder()
-        c.inputStream.bufferedReader().use { reader ->
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                val current = line!!
-                raw.append(current).append('\n')
-                parseLine(current)?.let { out += it }
+    /** يجلب ويحلّل سطراً بسطر أثناء القراءة مع سقف زمني كلي؛
+     * يعيد (الخوادم، النص الخام، سبب الفشل أو null).
+     * السبب: timeout | network | empty | http:CODE. */
+    private fun fetchIncremental(url: String): Triple<List<GateServer>, String, String?> {
+        val started = android.os.SystemClock.elapsedRealtime()
+        return try {
+            val c = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36"
+                )
             }
+            val code = c.responseCode
+            if (code != 200) {
+                c.disconnect()
+                return Triple(emptyList(), "", "http:$code")
+            }
+            val out = ArrayList<GateServer>()
+            val raw = StringBuilder()
+            var timedOut = false
+            c.inputStream.bufferedReader().use { reader ->
+                var line: String?
+                while (reader.readLine().also { line = it } != null) {
+                    if (android.os.SystemClock.elapsedRealtime() - started >
+                        ATTEMPT_DEADLINE_MS
+                    ) {
+                        timedOut = true
+                        break
+                    }
+                    val current = line!!
+                    raw.append(current).append('\n')
+                    parseLine(current)?.let { out += it }
+                }
+            }
+            c.disconnect()
+            val text = raw.toString()
+            when {
+                out.isNotEmpty() -> Triple(out.sortedByDescending { it.score }, text, null)
+                timedOut -> Triple(emptyList(), "", "timeout")
+                !text.contains("OpenVPN_ConfigData_Base64") ->
+                    Triple(emptyList(), "", "empty")
+                else -> Triple(emptyList(), "", "empty")
+            }
+        } catch (e: java.net.SocketTimeoutException) {
+            Triple(emptyList(), "", "timeout")
+        } catch (e: Exception) {
+            Triple(emptyList(), "", "network")
         }
-        val text = raw.toString()
-        if (!text.contains("OpenVPN_ConfigData_Base64")) return null
-        out.sortedByDescending { it.score } to text
-    }.getOrNull()
+    }
 
     /** يحلّل سطر CSV واحداً إلى خادم أو null (سطر ترويسة/فارغ/
      * ناقص الأعمدة/بلا إعداد). فلترة v1.5: تُحفظ فقط الصفوف
