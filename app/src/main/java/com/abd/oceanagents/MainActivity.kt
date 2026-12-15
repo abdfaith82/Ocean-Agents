@@ -586,6 +586,10 @@ class MainActivity : ComponentActivity() {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("VPN المتصفح كله", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                tr("تنبيه النطاق: OpenVPN (VPNGate واليدوي) يعمل على الجهاز كاملاً حالياً — مكتبته لا تطبّق قصر التطبيقات رغم تمرير حزمة التطبيق لها. لنطاق التطبيق فقط استخدم WARP أو WireGuard أو tun2socks."),
+                                style = MaterialTheme.typography.bodySmall
+                            )
                             val vpnLine = when (vpnConnState) {
                                 ConnectionState.CONNECTED -> "متصل عبر ${vpnServer?.displayName ?: ""}"
                                 ConnectionState.CONNECTING, ConnectionState.READYFORCONNECT -> "جارٍ الاتصال…"

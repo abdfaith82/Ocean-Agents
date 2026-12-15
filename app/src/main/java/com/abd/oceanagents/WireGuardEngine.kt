@@ -25,11 +25,13 @@ import java.io.File
  * setState يحجب الخيط (محاولات DNS) فيُستدعى دائماً من
  * Dispatchers.IO.
  *
- * التوجيه (per-app): تُحقن سطر
- * «IncludedApplications = com.abd.oceanagents» في قسم [Interface]
- * عند الاستيراد/الاتصال إن لم يكن موجوداً أصلاً — فيمر عبر النفق
- * Underwater فقط. إن كان الإعداد يحدد IncludedApplications
- * بنفسه يُحترم كما هو ويُعرض تحذير بأن قائمته هي الحاكمة.
+ * التوجيه (per-app، v1.7): عند الاتصال تُزال أي قوائم
+ * IncludedApplications/ExcludedApplications من قسم [Interface]
+ * ثم يُحقن «IncludedApplications = com.abd.oceanagents» وحده —
+ * فيمر عبر النفق هذا التطبيق فقط حتماً (WARP والاستيراد
+ * اليدوي معاً)، وبقية تطبيقات الجهاز تبقى على اتصالها المباشر.
+ * وإن غاب DNS من الإعداد يُحقن DNS = 1.1.1.1 حتى لا تتسرب
+ * استعلامات التطبيق إلى محلل النظام خارج النفق.
  *
  * التخزين: ملفات ‎.conf في filesDir/wireguard/ (تخزين خاص
  * بالتطبيق — كما يفعل تطبيق WireGuard الرسمي). */
@@ -115,35 +117,63 @@ object WireGuardEngine {
 
     data class InjectResult(val text: String, val warning: String?)
 
-    /** أدخل IncludedApplications بعد سطر [Interface] إن غاب. */
+    /** طبّع نطاق الإعداد ليكون هذا التطبيق فقط (v1.7):
+     * تُحذف أي أسطر IncludedApplications/ExcludedApplications
+     * داخل [Interface] (حتى لا تتسع القائمة لتطبيقات أخرى ولا
+     * يستثني الإعدادُ التطبيقَ نفسه)، ثم يُحقن سطر واحد بحزمتنا.
+     * وإن غاب DNS يُحقن 1.1.1.1 فتمر استعلامات التطبيق عبر
+     * النفق. النص المحفوظ على القرص لا يُمسّ — التطبيع في
+     * الذاكرة عند كل اتصال فقط. */
     fun injectIncludedApps(text: String): InjectResult {
         val lines = text.lines()
         var inInterface = false
         var inserted = false
-        var hasIncluded = false
-        var hasExcludedUs = false
+        var strippedLists = false
+        var hasDns = false
         val out = ArrayList<String>()
         for (line in lines) {
             val t = line.trim()
             if (t.startsWith("[")) {
                 inInterface = t.equals("[Interface]", ignoreCase = true)
             }
-            if (inInterface) {
-                if (t.startsWith("IncludedApplications", ignoreCase = true)) hasIncluded = true
-                if (t.startsWith("ExcludedApplications", ignoreCase = true) &&
-                    t.contains("com.abd.oceanagents")) hasExcludedUs = true
+            if (inInterface &&
+                (t.startsWith("IncludedApplications", ignoreCase = true) ||
+                    t.startsWith("ExcludedApplications", ignoreCase = true))
+            ) {
+                // قائمة تطبيقات من الإعداد نفسه: تُزال ليحكم
+                // نطاق «التطبيق فقط» وحده.
+                strippedLists = true
+                continue
+            }
+            if (inInterface && t.startsWith("DNS", ignoreCase = true) &&
+                t.substring(3).trimStart().startsWith("=")
+            ) {
+                hasDns = true
             }
             out.add(line)
-            if (inInterface && !inserted && !hasIncluded &&
-                t.equals("[Interface]", ignoreCase = true)) {
+            if (inInterface && !inserted &&
+                t.equals("[Interface]", ignoreCase = true)
+            ) {
                 out.add("IncludedApplications = com.abd.oceanagents")
                 inserted = true
             }
         }
+        // DNS غائب: يُحقن بعد سطر القصر مباشرة (الموضع داخل
+        // [Interface] مضمون لأن الحقن الأول هناك).
+        var injectedDns = false
+        if (inserted && !hasDns) {
+            val idx = out.indexOf("IncludedApplications = com.abd.oceanagents")
+            if (idx >= 0) {
+                out.add(idx + 1, "DNS = 1.1.1.1")
+                injectedDns = true
+            }
+        }
         val warning = when {
-            hasIncluded -> "هذا الإعداد يحدد تطبيقاته بنفسه — قائمة IncludedApplications فيه هي الحاكمة، وقد لا تشمل Underwater."
-            hasExcludedUs -> "تحذير: هذا الإعداد يستثني Underwater صراحةً (ExcludedApplications) — لن يمر عبر النفق."
             !inserted -> "لم يُعثر على قسم [Interface] — قد يفشل الاتصال."
+            strippedLists ->
+                "أُزيلت قوائم التطبيقات من هذا الإعداد عند الاتصال — النطاق الآن هذا التطبيق فقط."
+            injectedDns ->
+                "لم يكن في الإعداد DNS — حُقن 1.1.1.1 حتى تمر استعلامات التطبيق عبر النفق."
             else -> null
         }
         return InjectResult(out.joinToString("\n"), warning)

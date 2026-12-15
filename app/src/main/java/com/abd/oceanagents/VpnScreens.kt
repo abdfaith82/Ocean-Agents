@@ -96,6 +96,16 @@ fun VpnEnginesSection(
             "بنفق واحد على الجهاز. والـ Kill Switch يغطي كل المحركات.",
         style = MaterialTheme.typography.bodySmall
     )
+    // v1.7: نطاق كل محرك بصراحة — التطبيق فقط افتراضياً،
+    // وOpenVPN استثناء موثّق (مكتبته لا تطبّق القصر).
+    Text(
+        tr("نطاق VPN: التطبيق فقط في WARP وWireGuard وSOCKS5 عبر tun2socks وMysterium — بقية تطبيقات الجهاز تبقى على اتصالها المباشر. الاستثناء الوحيد OpenVPN أدناه."),
+        style = MaterialTheme.typography.bodySmall
+    )
+    Text(
+        tr("حدّ أندرويد باقٍ: فتحة VPN واحدة في النظام — تظهر أيقونة المفتاح أثناء النفق، وتشغيله يقطع أي تطبيق VPN آخر يعمل."),
+        style = MaterialTheme.typography.bodySmall
+    )
 
     // ---- الخوادم المجانية (v1.6: في الأعلى ليكون ظاهراً دون تمرير) ----
     Button(
@@ -130,6 +140,10 @@ fun VpnEnginesSection(
         subtitle = "الحالة: $ovpnLine — الأزرار أعلاه (اتصال/قطع/تدوير)",
         onClick = null
     )
+    Text(
+        tr("تنبيه النطاق: OpenVPN (VPNGate واليدوي) يعمل على الجهاز كاملاً حالياً — مكتبته لا تطبّق قصر التطبيقات رغم تمرير حزمة التطبيق لها. لنطاق التطبيق فقط استخدم WARP أو WireGuard أو tun2socks."),
+        style = MaterialTheme.typography.bodySmall
+    )
 
     // ---- WireGuard ----
     Divider()
@@ -142,7 +156,7 @@ fun VpnEnginesSection(
     }
     Text(wgLine, style = MaterialTheme.typography.bodyMedium)
     if (WireGuardEngine.lastWarning.isNotEmpty()) {
-        Text("تنبيه: ${WireGuardEngine.lastWarning}", style = MaterialTheme.typography.bodySmall)
+        Text(trf("تنبيه: %s", tr(WireGuardEngine.lastWarning)), style = MaterialTheme.typography.bodySmall)
     }
     if (WireGuardEngine.importMessage.isNotEmpty()) {
         Text(WireGuardEngine.importMessage, style = MaterialTheme.typography.bodySmall)
@@ -212,8 +226,7 @@ fun VpnEnginesSection(
                     )
                     if (pasteError.isNotEmpty()) Text(pasteError, style = MaterialTheme.typography.bodySmall)
                     Text(
-                        "يُحقن سطر IncludedApplications = com.abd.oceanagents " +
-                            "تلقائياً عند الاتصال — فيمر عبر النفق Underwater فقط.",
+                        tr("عند الاتصال تُزال قوائم التطبيقات من الإعداد ويُحقن IncludedApplications = com.abd.oceanagents وحده — فيمر عبر النفق هذا التطبيق فقط، وبقية التطبيقات مباشرة. وإن غاب DNS يُحقن 1.1.1.1."),
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -243,6 +256,10 @@ fun VpnEnginesSection(
     // ---- tun2socks / SOCKS5 ----
     Divider()
     Text("SOCKS5 عبر tun2socks", style = MaterialTheme.typography.titleMedium)
+    Text(
+        tr("النطاق: هذا التطبيق فقط — بقية تطبيقات الجهاز على اتصالها المباشر."),
+        style = MaterialTheme.typography.bodySmall
+    )
     val prefs = remember {
         ctx.getSharedPreferences("tun2socks_last", Context.MODE_PRIVATE)
     }
@@ -350,6 +367,10 @@ fun VpnEnginesSection(
         "الاتصال الكامل يعمل في v1.7 عند وجود رصيد MYST في هوية " +
             "مسجَّلة — والشحن (top-up) خارج التطبيق: اشترِ MYST " +
             "وأرسله إلى عنوان هويتك في شاشة Mysterium.",
+        style = MaterialTheme.typography.bodySmall
+    )
+    Text(
+        tr("النطاق: هذا التطبيق فقط — بقية تطبيقات الجهاز على اتصالها المباشر."),
         style = MaterialTheme.typography.bodySmall
     )
 }

@@ -1206,5 +1206,15 @@ object Translations {
         "VPNGate: " to "VPNGate: ",
         "IP الخروج الفعلي: %s" to "Actual exit IP: %s",
         " (مختلف عن IP المدرج)" to " (differs from the listed IP)",
+        "نطاق VPN: التطبيق فقط في WARP وWireGuard وSOCKS5 عبر tun2socks وMysterium — بقية تطبيقات الجهاز تبقى على اتصالها المباشر. الاستثناء الوحيد OpenVPN أدناه." to "VPN scope: app-only in WARP, WireGuard, SOCKS5 via tun2socks and Mysterium — the rest of the device's apps stay on their direct connection. The only exception is OpenVPN below.",
+        "حدّ أندرويد باقٍ: فتحة VPN واحدة في النظام — تظهر أيقونة المفتاح أثناء النفق، وتشغيله يقطع أي تطبيق VPN آخر يعمل." to "Android limit remains: one VPN slot in the system — the key icon shows while the tunnel is up, and starting it disconnects any other VPN app that is running.",
+        "تنبيه النطاق: OpenVPN (VPNGate واليدوي) يعمل على الجهاز كاملاً حالياً — مكتبته لا تطبّق قصر التطبيقات رغم تمرير حزمة التطبيق لها. لنطاق التطبيق فقط استخدم WARP أو WireGuard أو tun2socks." to "Scope warning: OpenVPN (VPNGate and manual) currently runs device-wide — its library does not apply the app restriction even though the app's package is passed to it. For app-only scope use WARP, WireGuard or tun2socks.",
+        "عند الاتصال تُزال قوائم التطبيقات من الإعداد ويُحقن IncludedApplications = com.abd.oceanagents وحده — فيمر عبر النفق هذا التطبيق فقط، وبقية التطبيقات مباشرة. وإن غاب DNS يُحقن 1.1.1.1." to "On connect, the config's app lists are removed and only IncludedApplications = com.abd.oceanagents is injected — so only this app goes through the tunnel and other apps stay direct. If DNS is missing, 1.1.1.1 is injected.",
+        "النطاق: هذا التطبيق فقط — بقية تطبيقات الجهاز على اتصالها المباشر." to "Scope: this app only — the rest of the device's apps stay on their direct connection.",
+        "النطاق: هذا التطبيق فقط (IncludedApplications) — بقية تطبيقات الجهاز لا تمر عبر WARP." to "Scope: this app only (IncludedApplications) — the rest of the device's apps do not go through WARP.",
+        "تنبيه: %s" to "Warning: %s",
+        "أُزيلت قوائم التطبيقات من هذا الإعداد عند الاتصال — النطاق الآن هذا التطبيق فقط." to "The app lists in this config were removed on connect — the scope is now this app only.",
+        "لم يكن في الإعداد DNS — حُقن 1.1.1.1 حتى تمر استعلامات التطبيق عبر النفق." to "The config had no DNS — 1.1.1.1 was injected so the app's queries go through the tunnel.",
+        "لم يُعثر على قسم [Interface] — قد يفشل الاتصال." to "No [Interface] section found — the connection may fail.",
     )
 }

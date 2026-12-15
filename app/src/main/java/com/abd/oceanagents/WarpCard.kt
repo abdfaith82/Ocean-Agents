@@ -231,6 +231,10 @@ fun WarpCard(
                 Text(message, style = MaterialTheme.typography.bodySmall)
             }
             Text(
+                tr("النطاق: هذا التطبيق فقط (IncludedApplications) — بقية تطبيقات الجهاز لا تمر عبر WARP."),
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
                 tr("حدود صادقة: بلا اختيار بلد (أقرب نقطة Cloudflare فقط)، وليس إخفاء هوية — عناوين IP مشتركة وقابلة للكشف (warp=on)، وقد تتحدى مواقع الذكاء الاصطناعي. والـ API غير رسمي وقد ينكسر في أي وقت — هذا ليس شراكة مع Cloudflare."),
                 style = MaterialTheme.typography.bodySmall
             )

@@ -409,7 +409,17 @@ object VpnController {
             { st -> onState(st) },
             scope
         ) {}
-        runCatching { connection?.start(cfg, emptySet(), displayName) }.onFailure {
+        // v1.7: نطاق «التطبيق فقط» — تُمرَّر حزمتنا وحدها في
+        // allowedApps. تنبيه موثّق بفحص AAR ‏tim06 1.1.3/
+        // basevpnprotocols 1.1.1 (javap ‏2026-12-15): القائمة
+        // تصل إلى ProtocolsVpnService.allowedApplications لكن
+        // OpenVPNService.startTun لا يستدعي addAllowedApplication
+        // أبداً، فالمكتبة الحالية لا تطبّق القصر فعلياً ويبقى
+        // OpenVPN على الجهاز كاملاً — والواجهة تقول ذلك صراحة.
+        // تمرير القائمة صحيح ومستقبلي إن أصلحت المكتبة التطبيق.
+        runCatching {
+            connection?.start(cfg, setOf(ctx.packageName), displayName)
+        }.onFailure {
             if (gate != null) {
                 disconnectInternal()
                 state = ConnectionState.IDLE
