@@ -112,6 +112,9 @@ class MainActivity : ComponentActivity() {
         val reconnectRequested = intent.getBooleanExtra("reconnect_vpn", false)
         val toggleVpnRequested = intent.getBooleanExtra("toggle_vpn", false)
         val reopenTabId = intent.getIntExtra("reopen_tab_id", 0)
+        // v1.8: إعادة فتح حساب Muse بعد قتل عمليته (مسح جلسة
+        // معلّق أو تغيير بروكسي أثناء فتحه).
+        val reopenMuseSlot = intent.getIntExtra("reopen_muse_slot", 0)
         val vpnLauncher = registerForActivityResult(
             ActivityResultContracts.StartActivityForResult()
         ) { result ->
@@ -261,6 +264,11 @@ class MainActivity : ComponentActivity() {
                 // فتح التبويب. القرار من الملف المشترك لا من حالة
                 // الذاكرة المحلية — فحالة الذاكرة قد تكون قديمة إن
                 // أُعيد إنشاء عملية المدير.
+                LaunchedEffect(reopenMuseSlot) {
+                    if (reopenMuseSlot in 1..MAX_MUSE_ACCOUNTS) {
+                        openMuseAccount(ctx, reopenMuseSlot)
+                    }
+                }
                 LaunchedEffect(reopenTabId) {
                     if (toggleVpnRequested) {
                         val sharedNow = UnderwaterState.read(ctx)
@@ -288,7 +296,7 @@ class MainActivity : ComponentActivity() {
                 // تشغيل جديد من المشغّل، لا عند العودة من تبويب
                 // أو عند فتح شاشة من القائمة.
                 LaunchedEffect(Unit) {
-                    if (savedInstanceState == null && reopenTabId == 0 &&
+                    if (savedInstanceState == null && reopenTabId == 0 && reopenMuseSlot == 0 &&
                         !reconnectRequested && !toggleVpnRequested &&
                         intent.getStringExtra("open_screen") == null &&
                         !intent.getBooleanExtra("open_settings", false)
@@ -455,6 +463,15 @@ class MainActivity : ComponentActivity() {
                         onBack = { managerScreen = null },
                         onNeedPermission = onNeedPermission
                     )
+                } else if (managerScreen == "muse-accounts") {
+                    // v1.8: حسابات Muse المعزولة (جلسة وبروكسي
+                    // لكل حساب) — من بطاقة المدير ومن قائمة ⋮
+                    // داخل التبويب ومن درج جلسة الحساب.
+                    MuseAccountsScreen(
+                        ctx = ctx,
+                        onBack = { managerScreen = null },
+                        autoCreate = intent.getBooleanExtra("muse_create", false)
+                    )
                 } else if (managerScreen == "mysterium") {
                     // v1.5: شاشة Mysterium dVPN (عقدة + اقتراحات).
                     MysteriumScreen(ctx = ctx, onBack = { managerScreen = null }, onNeedPermission = onNeedPermission)
@@ -565,6 +582,21 @@ class MainActivity : ComponentActivity() {
                             )
                             Button(onClick = { startActivity(Intent(ctx, AgentsActivity::class.java)) }) {
                                 Text("فتح فريق الوكلاء")
+                            }
+                        }
+                    }
+
+                    // v1.8: مدخل حسابات Muse المعزولة — كل حساب
+                    // عملية وبروفايل وبروكسي خاصون به.
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(tr("حسابات Muse"), style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                tr("حسابات muse.ai متعددة بجلسة وبروكسي معزولين لكل حساب — تسجيل الدخول يدوي وتبقى الجلسة محفوظة في بروفايل الحساب."),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Button(onClick = { managerScreen = "muse-accounts" }) {
+                                Text(tr("فتح حسابات Muse"))
                             }
                         }
                     }

@@ -45,6 +45,51 @@ object IpCheck {
         return fetch(Proxy(Proxy.Type.SOCKS, InetSocketAddress(host, port)), timeoutMs)
     }
 
+    /** فحص بروكسي SOCKS5 واحد (v1.8 — استيراد حسابات Muse):
+     * بمصادقة يمر عبر مرحّل محلي مؤقت يحقن user:pass (Java
+     * Proxy لا يعرف المصادقة)، وبلا مصادقة مباشرة عبره.
+     * يعيد IP الخروج الفعلي أو null — لا يُسمّى غير المفحوص
+     * عاملاً أبداً. */
+    fun fetchViaSocksAuth(
+        host: String, port: Int, user: String, pass: String,
+        timeoutMs: Int = TIMEOUT_MS
+    ): String? {
+        if (host.isBlank() || port <= 0) return null
+        if (user.isBlank()) return fetchViaSocks(host, port, timeoutMs)
+        val relay = LocalSocksRelay(
+            service = null,
+            upstreamHost = host,
+            upstreamPort = port,
+            upstreamUser = user,
+            upstreamPass = pass,
+            onProtectionFallback = {}
+        )
+        return try {
+            relay.start()
+            fetchViaSocks("127.0.0.1", relay.tcpPort, timeoutMs)
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { relay.stop() }
+        }
+    }
+
+    /** IP خروج حساب Muse عبر مساره الفعلي (v1.8): بروكسيه
+     * (عبر مرحّله الحيّ إن كانت جلسته مفتوحة، وإلا مرحّل
+     * مؤقت بنفس البيانات) أو مباشر. بروكسي مفقود = null
+     * بصراحة، لا فحص مباشر يعرض IP خاطئاً. */
+    fun fetchForMuseAccount(ctx: Context, account: MuseAccount): String? {
+        if (!account.useProxy) return fetchDirect()
+        val proxy = MuseAccountStore.resolvedProxy(ctx, account) ?: return null
+        if (proxy.user.isNotBlank()) {
+            val relayPort = MuseAccountStore.readRelayPort(ctx, account.slot)
+            if (relayPort != null) {
+                fetchViaSocks("127.0.0.1", relayPort)?.let { return it }
+            }
+        }
+        return fetchViaSocksAuth(proxy.host, proxy.port, proxy.user, proxy.pass)
+    }
+
     fun fetchForTab(ctx: Context, tab: TabRecord): String? {
         return when (val route = routeForTab(ctx, tab)) {
             is Route.Direct -> fetch(null)

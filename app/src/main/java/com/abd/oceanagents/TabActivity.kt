@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
@@ -903,6 +904,13 @@ open class TabActivity : ComponentActivity() {
                                         title = tr("عرض فايرفوكس"),
                                         subtitle = tr("التبويبات المفتوحة والمغلقة وآخر السجل"),
                                         onClick = { openManagerScreen("firefox-view") },
+                                        trailing = { Icon(Icons.Filled.ChevronRight, contentDescription = null) }
+                                    )
+                                    FirefoxMenuRow(
+                                        icon = Icons.Filled.AccountCircle,
+                                        title = tr("حسابات Muse"),
+                                        subtitle = tr("حسابات muse.ai بجلسة وبروكسي معزولين"),
+                                        onClick = { openManagerScreen("muse-accounts") },
                                         trailing = { Icon(Icons.Filled.ChevronRight, contentDescription = null) }
                                     )
                                     FirefoxMenuRow(
