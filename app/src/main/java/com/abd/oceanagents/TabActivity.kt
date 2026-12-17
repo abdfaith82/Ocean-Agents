@@ -1,6 +1,8 @@
 package com.abd.oceanagents
 
 import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.filled.ChromeReaderMode
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.History
@@ -47,6 +50,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
@@ -92,6 +96,8 @@ import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.PanZoomController
+import org.mozilla.geckoview.ScreenLength
 import org.mozilla.geckoview.WebResponse
 import java.io.File
 
@@ -436,6 +442,23 @@ open class TabActivity : ComponentActivity() {
                 var desktopMode by remember { mutableStateOf(tab.uaProfile == "desktop") }
                 var bookmarkNotice by remember { mutableStateOf("") }
                 var extCount by remember { mutableStateOf(-1) }
+                // v1.9: الأوامر الفورية + وضع الإرشاد — ورقة
+                // الأوامر، سجلها، وإبراز زر الشريط المقابل.
+                var showCommands by remember { mutableStateOf(false) }
+                var guideMode by remember { mutableStateOf(GuideModePref.load(ctx)) }
+                var cmdLog by remember { mutableStateOf(listOf<String>()) }
+                var highlightTarget by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(highlightTarget) {
+                    if (highlightTarget != null) {
+                        delay(2600)
+                        highlightTarget = null
+                    }
+                }
+                val hl: (String) -> Modifier = { name ->
+                    if (highlightTarget == name) {
+                        Modifier.background(Brand.Green.copy(alpha = 0.4f), RoundedCornerShape(50))
+                    } else Modifier
+                }
                 // v1.7: حوار تأكيد تثبيت إضافة (PromptDelegate).
                 val installPrompt by ExtUiState.installPrompt.collectAsState()
                 // v1.8: شاشة سوق الإضافات — تُفتح من المدير
@@ -460,6 +483,14 @@ open class TabActivity : ComponentActivity() {
                 val goHome: () -> Unit = {
                     addressText = "https://duckduckgo.com"
                     s.loadUri("https://duckduckgo.com")
+                }
+                // فتح شاشة في مدير التبويبات — تُستخدم من قائمة ⋮
+                // ومن الأوامر الفورية (v1.9) بلا نسختين من المنطق.
+                val openManagerScreen: (String?) -> Unit = { screen ->
+                    val intent = Intent(ctx, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    if (screen != null) intent.putExtra("open_screen", screen)
+                    startActivity(intent)
                 }
                 // وضع القراءة السريع (v1.3): about:reader مدعوم
                 // في المحرك نفسه (مُتحقق من libxul.so) — يحوّل
@@ -556,6 +587,168 @@ open class TabActivity : ComponentActivity() {
                     TabStore.update(ctx, tab)
                     s.reload()
                 }
+                // منفّذ الأوامر الفورية (v1.9): فعل محلي على هذا
+                // التبويب وإرجاع سطر تأكيد عربي. لا كلمات مرور،
+                // لا إرسال نماذج، ولا شيء داخل جلسات حسابات
+                // Muse — الورقة موجودة في تبويبات المتصفح فقط.
+                // التمرير عبر PanZoomController الرسمي في
+                // GeckoView 141 (مُتحقق من classes.jar) — لا
+                // جافاسكربت محقون إطلاقاً.
+                val executeCommand: (ParsedCommand) -> String = { cmd ->
+                    when (cmd.id) {
+                        CmdId.BACK ->
+                            if (canBack) { s.goBack(); tr("رجعنا للصفحة السابقة") }
+                            else tr("لا توجد صفحة سابقة في هذا التبويب")
+                        CmdId.FORWARD ->
+                            if (canFwd) { s.goForward(); tr("تقدمنا للصفحة التالية") }
+                            else tr("لا توجد صفحة تالية في هذا التبويب")
+                        CmdId.RELOAD -> { s.reload(); tr("جارٍ تحديث الصفحة") }
+                        CmdId.STOP -> { s.stop(); tr("أُوقف التحميل") }
+                        CmdId.HOME -> { goHome(); tr("فتحنا صفحة البدء") }
+                        CmdId.NEW_TAB -> {
+                            val intent = Intent(ctx, MainActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                            if (cmd.arg.isBlank()) {
+                                intent.putExtra("create_tab", true)
+                            } else {
+                                val target = shortcutUrl(cmd.arg)
+                                    ?: normalizeUrl(cmd.arg, AppSettings.load(ctx).searchEngine)
+                                intent.putExtra("create_tab_url", target)
+                            }
+                            startActivity(intent)
+                            finish()
+                            tr("فتحنا تبويباً جديداً")
+                        }
+                        CmdId.CLOSE_TAB -> {
+                            ClosedTabStore.record(ctx, currentTitle, currentUrl)
+                            TabStore.remove(ctx, tabId)
+                            startActivity(
+                                Intent(ctx, MainActivity::class.java)
+                                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                            )
+                            finish()
+                            tr("أُغلق التبويب")
+                        }
+                        CmdId.CLOSE_ALL -> {
+                            TabStore.load(ctx).forEach {
+                                ClosedTabStore.record(ctx, it.title, it.url)
+                            }
+                            TabStore.clearAll(ctx)
+                            startActivity(
+                                Intent(ctx, MainActivity::class.java)
+                                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                            )
+                            finish()
+                            tr("أُغلقت كل التبويبات")
+                        }
+                        CmdId.SEARCH ->
+                            if (cmd.arg.isBlank()) {
+                                tr("قل: ابحث عن، ثم كلمات البحث")
+                            } else {
+                                val target = searchUrl(
+                                    cmd.arg, AppSettings.load(ctx).searchEngine
+                                )
+                                addressText = target
+                                s.loadUri(target)
+                                trf("بحثنا عن «%s»", cmd.arg)
+                            }
+                        CmdId.OPEN ->
+                            if (cmd.arg.isBlank()) {
+                                tr("قل: افتح، ثم اسم الموقع أو رابطه")
+                            } else {
+                                val target = shortcutUrl(cmd.arg)
+                                    ?: normalizeUrl(cmd.arg, AppSettings.load(ctx).searchEngine)
+                                addressText = target
+                                s.loadUri(target)
+                                trf("فتحنا %s", target)
+                            }
+                        CmdId.COPY_LINK -> {
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
+                                as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("url", currentUrl))
+                            tr("نُسخ رابط الصفحة")
+                        }
+                        CmdId.SHARE -> {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, currentUrl)
+                            }
+                            startActivity(Intent.createChooser(send, tr("مشاركة الرابط")))
+                            tr("فتحنا قائمة المشاركة")
+                        }
+                        CmdId.BOOKMARK_ADD -> {
+                            val added = BookmarkStore.add(ctx, currentTitle, currentUrl)
+                            if (added) tr("حُفظت الصفحة في الإشارات")
+                            else tr("الصفحة محفوظة مسبقاً في الإشارات")
+                        }
+                        CmdId.BOOKMARKS -> {
+                            openManagerScreen("bookmarks"); tr("فتحنا الإشارات")
+                        }
+                        CmdId.HISTORY -> {
+                            openManagerScreen("history"); tr("فتحنا السجل")
+                        }
+                        CmdId.DOWNLOADS -> {
+                            openManagerScreen("downloads"); tr("فتحنا التنزيلات")
+                        }
+                        CmdId.READING_LIST -> {
+                            openManagerScreen("reading-list"); tr("فتحنا قائمة القراءة")
+                        }
+                        CmdId.LIBRARY -> {
+                            openManagerScreen("library"); tr("فتحنا المكتبة")
+                        }
+                        CmdId.SETTINGS -> {
+                            openManagerScreen("settings"); tr("فتحنا الإعدادات")
+                        }
+                        CmdId.MUSE_ACCOUNTS -> {
+                            openManagerScreen("muse-accounts"); tr("فتحنا حسابات Muse")
+                        }
+                        CmdId.VPN -> {
+                            openManagerScreen(null)
+                            tr("فتحنا الشاشة الرئيسية — بطاقة VPN هناك")
+                        }
+                        CmdId.AGENTS -> {
+                            startActivity(Intent(ctx, AgentsActivity::class.java))
+                            tr("فتحنا فريق الوكلاء")
+                        }
+                        CmdId.READER -> {
+                            toggleReader(); tr("بدّلنا وضع القراءة")
+                        }
+                        CmdId.FIND ->
+                            if (cmd.arg.isBlank()) {
+                                tr("قل: ابحث في الصفحة عن، ثم الكلمة")
+                            } else {
+                                findActive = true
+                                findQuery = cmd.arg
+                                runFind(GeckoSession.FINDER_FIND_FORWARD)
+                                trf("نبحث في الصفحة عن «%s»", cmd.arg)
+                            }
+                        CmdId.DESKTOP -> {
+                            applyDesktop(!desktopMode)
+                            if (desktopMode) tr("فعّلنا نسخة سطح المكتب")
+                            else tr("عدنا لنسخة الهاتف")
+                        }
+                        CmdId.SCROLL_DOWN -> {
+                            geckoViewRef?.panZoomController?.scrollBy(
+                                ScreenLength.zero(),
+                                ScreenLength.fromVisualViewportHeight(0.8),
+                                PanZoomController.SCROLL_BEHAVIOR_SMOOTH
+                            )
+                            tr("مرّرنا لأسفل")
+                        }
+                        CmdId.SCROLL_UP -> {
+                            geckoViewRef?.panZoomController?.scrollBy(
+                                ScreenLength.zero(),
+                                ScreenLength.fromVisualViewportHeight(-0.8),
+                                PanZoomController.SCROLL_BEHAVIOR_SMOOTH
+                            )
+                            tr("مرّرنا لأعلى")
+                        }
+                        CmdId.CLEAR_HISTORY -> {
+                            HistoryStore.clear(ctx)
+                            tr("مُسح سجل التصفح")
+                        }
+                    }
+                }
                 // IP الخروج الفعلي لهذا التبويب عبر مسار شبكته نفسه
                 LaunchedEffect(tab.id) {
                     tabIp = withContext(Dispatchers.IO) { IpCheck.fetchForTab(ctx, tab) ?: "—" }
@@ -610,7 +803,7 @@ open class TabActivity : ComponentActivity() {
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(24.dp)
                             )
-                            IconButton(onClick = { goHome() }) {
+                            IconButton(onClick = { goHome() }, modifier = hl("home")) {
                                 Icon(
                                     Icons.Filled.Home,
                                     contentDescription = tr("الصفحة الرئيسية")
@@ -636,17 +829,30 @@ open class TabActivity : ComponentActivity() {
                                 val added = BookmarkStore.add(ctx, currentTitle, currentUrl)
                                 bookmarkNotice = if (added) "تم حفظ الصفحة في الإشارات."
                                 else "الصفحة محفوظة مسبقاً في الإشارات."
-                            }) {
+                            }, modifier = hl("bookmark")) {
                                 Icon(Icons.Filled.StarBorder, contentDescription = "حفظ في الإشارات")
                             }
                             IconButton(
                                 onClick = { toggleReader() },
-                                enabled = currentUrl.startsWith("http") || currentUrl.startsWith("about:reader")
+                                enabled = currentUrl.startsWith("http") || currentUrl.startsWith("about:reader"),
+                                modifier = hl("reader")
                             ) {
                                 Icon(
                                     Icons.Filled.ChromeReaderMode,
                                     contentDescription = "وضع القراءة",
                                     tint = if (currentUrl.startsWith("about:reader")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            // v1.9: زر الأوامر الفورية في الشريط —
+                            // صوت أو كتابة، تنفيذ محلي فوري.
+                            IconButton(
+                                onClick = { showCommands = true },
+                                modifier = hl("commands")
+                            ) {
+                                Icon(
+                                    Icons.Filled.Mic,
+                                    contentDescription = tr("الأوامر الفورية"),
+                                    tint = Brand.GreenDark
                                 )
                             }
                             IconButton(onClick = {
@@ -656,7 +862,7 @@ open class TabActivity : ComponentActivity() {
                                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
                                 )
                                 finish()
-                            }) {
+                            }, modifier = hl("newtab")) {
                                 Icon(Icons.Filled.Add, contentDescription = "تبويب جديد")
                             }
                             FirefoxTabCountBadge("${TabStore.load(ctx).size}/$MAX_TABS")
@@ -810,12 +1016,6 @@ open class TabActivity : ComponentActivity() {
                                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
                             )
                             finish()
-                        }
-                        val openManagerScreen: (String?) -> Unit = { screen ->
-                            val intent = Intent(ctx, MainActivity::class.java)
-                                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                            if (screen != null) intent.putExtra("open_screen", screen)
-                            startActivity(intent)
                         }
                         Box(
                             Modifier.fillMaxSize()
@@ -1002,12 +1202,54 @@ open class TabActivity : ComponentActivity() {
                                         },
                                         trailing = { Icon(Icons.Filled.ChevronRight, contentDescription = null) }
                                     )
+                                    // v1.9: الأوامر الفورية + وضع الإرشاد.
+                                    FirefoxMenuRow(
+                                        icon = Icons.Filled.Mic,
+                                        title = tr("الأوامر الفورية"),
+                                        subtitle = tr("قل أو اكتب: ارجع، ابحث عن كذا، افتح يوتيوب — تنفيذ محلي فوري"),
+                                        onClick = {
+                                            showMenu = false
+                                            showCommands = true
+                                        },
+                                        trailing = { Icon(Icons.Filled.ChevronRight, contentDescription = null) }
+                                    )
+                                    FirefoxMenuRow(
+                                        icon = Icons.Filled.Explore,
+                                        title = tr("وضع الإرشاد"),
+                                        subtitle = tr("يشرح الأمر ويريك مكان الزر قبل أي تنفيذ"),
+                                        onClick = {
+                                            guideMode = !guideMode
+                                            GuideModePref.save(ctx, guideMode)
+                                        },
+                                        trailing = {
+                                            FirefoxTogglePill(guideMode) {
+                                                guideMode = !guideMode
+                                                GuideModePref.save(ctx, guideMode)
+                                            }
+                                        }
+                                    )
                                 }
                             }
                         }
                     }
                     // v1.9: شاشة المتجر لم تعد طبقة ملء شاشة هنا —
                     // تُرسم داخل عمود التبويب تحت الشريط (أعلاه).
+                    // v1.9: ورقة الأوامر الفورية فوق التبويب.
+                    if (showCommands) {
+                        InstantCommandSheet(
+                            ctx = ctx,
+                            guideMode = guideMode,
+                            onGuideModeChange = {
+                                guideMode = it
+                                GuideModePref.save(ctx, it)
+                            },
+                            log = cmdLog,
+                            onLog = { cmdLog = (cmdLog + it).takeLast(20) },
+                            onExecute = executeCommand,
+                            onShowTarget = { highlightTarget = it },
+                            onClose = { showCommands = false }
+                        )
+                    }
                     // v1.3: حوارات حفظ/ملء كلمات المرور.
                     LoginPromptDialogs()
                     // v1.7: حوار تأكيد تثبيت إضافة — يُكمل نتيجة

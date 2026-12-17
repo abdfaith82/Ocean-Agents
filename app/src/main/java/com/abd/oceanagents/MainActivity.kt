@@ -299,6 +299,7 @@ class MainActivity : ComponentActivity() {
                     if (savedInstanceState == null && reopenTabId == 0 && reopenMuseSlot == 0 &&
                         !reconnectRequested && !toggleVpnRequested &&
                         intent.getStringExtra("open_screen") == null &&
+                        intent.getStringExtra("create_tab_url") == null &&
                         !intent.getBooleanExtra("open_settings", false)
                     ) {
                         val s = AppSettings.load(ctx)
@@ -400,6 +401,12 @@ class MainActivity : ComponentActivity() {
                             openTab(created.id)
                         }
                     }
+                }
+                // v1.9: أمر «تبويب جديد X» من الأوامر الفورية —
+                // ينشئ تبويباً بالرابط المطلوب ويفتحه مباشرة.
+                LaunchedEffect(Unit) {
+                    val createUrl = intent.getStringExtra("create_tab_url")
+                    if (!createUrl.isNullOrBlank()) openUrlInTab(createUrl)
                 }
                 // v1.3: شاشات المدير — الإعدادات والسجل والإشارات
                 // والتنزيلات (تُفتح من قائمة ⋮ داخل التبويب).
