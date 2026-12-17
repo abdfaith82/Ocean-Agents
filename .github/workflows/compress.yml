@@ -20,19 +20,28 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --pattern "${{ inputs.apk_name }}"
-      - name: Compress with maximum settings
+      - name: Compress ZIP maximum
         run: |
           BASE="${{ inputs.apk_name }}"
           BASE="${BASE%.apk}"
           zip -9 -X "$BASE.zip" "${{ inputs.apk_name }}"
-          xz -9e -k -T0 "${{ inputs.apk_name }}"
+          ls -lh "$BASE.zip"
+      - name: Compress XZ maximum
+        continue-on-error: true
+        run: |
+          BASE="${{ inputs.apk_name }}"
+          BASE="${BASE%.apk}"
+          xz -9 -k -T2 "${{ inputs.apk_name }}"
           mv "${{ inputs.apk_name }}.xz" "$BASE.apk.xz"
-          ls -lh
+          ls -lh "$BASE.apk.xz"
       - name: Upload compressed assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           BASE="${{ inputs.apk_name }}"
           BASE="${BASE%.apk}"
-          gh release upload "${{ inputs.tag }}" "$BASE.zip" "$BASE.apk.xz" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "${{ inputs.tag }}" "$BASE.zip" --repo "$GITHUB_REPOSITORY" --clobber
+          if [ -f "$BASE.apk.xz" ]; then
+            gh release upload "${{ inputs.tag }}" "$BASE.apk.xz" --repo "$GITHUB_REPOSITORY" --clobber
+          fi
           gh release view "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"'
