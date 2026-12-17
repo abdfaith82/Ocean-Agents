@@ -1,0 +1,38 @@
+name: Compress Release APK
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag holding the APK
+        required: true
+        default: v1.8
+      apk_name:
+        description: APK asset name
+        required: true
+        default: Ocean-Agents-v1.8.apk
+permissions:
+  contents: write
+jobs:
+  compress:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download APK from release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --pattern "${{ inputs.apk_name }}"
+      - name: Compress with maximum settings
+        run: |
+          BASE="${{ inputs.apk_name }}"
+          BASE="${BASE%.apk}"
+          zip -9 -X "$BASE.zip" "${{ inputs.apk_name }}"
+          xz -9e -k -T0 "${{ inputs.apk_name }}"
+          mv "${{ inputs.apk_name }}.xz" "$BASE.apk.xz"
+          ls -lh
+      - name: Upload compressed assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BASE="${{ inputs.apk_name }}"
+          BASE="${BASE%.apk}"
+          gh release upload "${{ inputs.tag }}" "$BASE.zip" "$BASE.apk.xz" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.size)"'
