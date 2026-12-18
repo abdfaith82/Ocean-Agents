@@ -1,12 +1,17 @@
 package com.abd.oceanagents
 
 import android.app.ActivityManager
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,16 +24,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +49,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,14 +57,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
@@ -106,8 +122,139 @@ data class MuseAccount(
     var inlineUser: String,
     var inlinePass: String,
     var lastOpened: Long,
-    val createdAt: Long
+    val createdAt: Long,
+    /** v2.0 تنظيم فقط: بريد تسمية (لا يُستخدم لتسجيل دخول آلي أبداً). */
+    var email: String = "",
+    var status: AccountStatus = AccountStatus.NOT_STARTED,
+    var note: String = "",
+    /** وقت التسجيل اليدوي (ms) — منه يُحسب عدّاد 48 ساعة. 0 = غير محدد. */
+    var registeredAt: Long = 0L
 )
+
+/** حالة الحساب اليدوية (v2.0) — يضبطها المستخدم بنفسه،
+ * التطبيق لا يتحقق من أي خدمة ولا يؤتمت تسجيلاً أو استرداداً. */
+enum class AccountStatus { NOT_STARTED, REGISTERED, REDEEMED, NEEDS_VERIFY }
+
+fun accountStatusLabel(status: AccountStatus): String = when (status) {
+    AccountStatus.NOT_STARTED -> tr("لم يبدأ")
+    AccountStatus.REGISTERED -> tr("مسجّل")
+    AccountStatus.REDEEMED -> tr("تم الاسترداد")
+    AccountStatus.NEEDS_VERIFY -> tr("يحتاج تحقق")
+}
+
+fun accountStatusColor(status: AccountStatus): Color = when (status) {
+    AccountStatus.NOT_STARTED -> Color(0xFF6B7280)
+    AccountStatus.REGISTERED -> Color(0xFF2563EB)
+    AccountStatus.REDEEMED -> Color(0xFF059669)
+    AccountStatus.NEEDS_VERIFY -> Color(0xFFD97706)
+}
+
+/** مهلة الاسترداد: 48 ساعة من وقت التسجيل اليدوي. */
+const val REDEMPTION_WINDOW_MS = 48L * 60L * 60L * 1000L
+
+enum class CountdownLevel { NORMAL, WARNING, EXPIRED }
+
+data class RedemptionCountdown(val text: String, val level: CountdownLevel)
+
+/** عدّاد 48 ساعة: يظهر فقط لحالة «مسجّل» أو «يحتاج تحقق»
+ * مع وقت تسجيل محدد. تحذير برتقالي تحت 12 ساعة، وأحمر بعد
+ * الانتهاء. تنبيه بصري داخل التطبيق فقط — لا إشعارات خلفية. */
+fun redemptionCountdown(account: MuseAccount, now: Long): RedemptionCountdown? {
+    if (account.registeredAt <= 0L) return null
+    if (account.status != AccountStatus.REGISTERED &&
+        account.status != AccountStatus.NEEDS_VERIFY
+    ) return null
+    val remaining = account.registeredAt + REDEMPTION_WINDOW_MS - now
+    if (remaining <= 0L) {
+        return RedemptionCountdown(tr("انتهت مهلة 48 ساعة"), CountdownLevel.EXPIRED)
+    }
+    val totalMinutes = (remaining + 59_999L) / 60_000L
+    val hours = totalMinutes / 60L
+    val minutes = totalMinutes % 60L
+    val text = if (hours > 0L) {
+        trf("متبقٍ %s ساعة و%s دقيقة من مهلة 48 ساعة", hours.toString(), minutes.toString())
+    } else {
+        trf("متبقٍ %s دقيقة من مهلة 48 ساعة", minutes.toString())
+    }
+    val level = if (remaining < 12L * 60L * 60L * 1000L) {
+        CountdownLevel.WARNING
+    } else {
+        CountdownLevel.NORMAL
+    }
+    return RedemptionCountdown(text, level)
+}
+
+fun countdownColor(level: CountdownLevel): Color = when (level) {
+    CountdownLevel.NORMAL -> Color(0xFF2563EB)
+    CountdownLevel.WARNING -> Color(0xFFD97706)
+    CountdownLevel.EXPIRED -> Color(0xFFDC2626)
+}
+
+/** سبب رفض سطر استيراد تسمية حساب — رمز يُترجم عند العرض،
+ * ولا يُعاد نص السطر نفسه (قد يحمل سراً رُفض بسببه). */
+enum class AccountLineError { FORMAT, EMAIL, SECRET, CAPACITY }
+
+data class AccountImportReport(
+    val added: Int,
+    val duplicates: Int,
+    val rejected: List<Pair<Int, AccountLineError>>
+)
+
+data class BackupImportReport(val added: Int, val updated: Int, val skipped: Int)
+
+private fun looksLikeEmail(field: String): Boolean {
+    if (field.any { it.isWhitespace() }) return false
+    val at = field.indexOf('@')
+    if (at <= 0 || at != field.lastIndexOf('@')) return false
+    val domain = field.substring(at + 1)
+    return domain.contains('.') && !domain.startsWith(".") && !domain.endsWith(".")
+}
+
+/** تحليل سطر تسمية حساب: «الاسم» أو «البريد» أو «الاسم,البريد»
+ * (الفواصل: , | ; أو Tab). تسميات فقط — أي حقل ثالث، أو حقل
+ * ثانٍ ليس بريداً، يُرفض لأنه قد يكون كلمة مرور أو رمزاً،
+ * ونحن لا نستورد أسراراً أبداً. */
+fun parseAccountLabelLine(raw: String): Result<Pair<String, String>> {
+    val fields = raw.split(',', '|', ';', '\t')
+        .map { it.trim() }.filter { it.isNotEmpty() }
+    if (fields.isEmpty()) {
+        return Result.failure(IllegalArgumentException(AccountLineError.FORMAT.name))
+    }
+    if (fields.size > 2) {
+        return Result.failure(IllegalArgumentException(AccountLineError.SECRET.name))
+    }
+    if (fields.size == 1) {
+        val only = fields[0]
+        return if (only.contains('@')) {
+            if (looksLikeEmail(only)) {
+                Result.success(only.substringBefore('@') to only)
+            } else {
+                Result.failure(IllegalArgumentException(AccountLineError.EMAIL.name))
+            }
+        } else {
+            Result.success(only to "")
+        }
+    }
+    val first = fields[0]
+    val second = fields[1]
+    return when {
+        looksLikeEmail(second) && !first.contains('@') ->
+            Result.success(first to second)
+        looksLikeEmail(first) && !second.contains('@') ->
+            Result.success(second to first)
+        first.contains('@') || second.contains('@') ->
+            Result.failure(IllegalArgumentException(AccountLineError.EMAIL.name))
+        else ->
+            Result.failure(IllegalArgumentException(AccountLineError.SECRET.name))
+    }
+}
+
+fun accountLineErrorLabel(err: AccountLineError): String = when (err) {
+    AccountLineError.FORMAT -> tr("صيغة غير صحيحة — المتوقع: الاسم أو البريد أو الاسم,البريد")
+    AccountLineError.EMAIL -> tr("البريد غير صالح")
+    AccountLineError.SECRET -> tr("حقل إضافي قد يكون كلمة مرور أو رمزاً — لا نستورد أسراراً، احذفه وأعد المحاولة")
+    AccountLineError.CAPACITY -> tr("لا خانة حرة — الحد الأقصى 12 حساباً")
+}
 
 /** نتيجة تحليل سطر بروكسي واحد — سبب الرفض رمز يُترجم عند العرض،
  * ولا يُعاد نص السطر نفسه أبداً (قد يحمل كلمة مرور). */
@@ -237,7 +384,13 @@ object MuseAccountStore {
                     inlineUser = SecretStore.decrypt(o.optString("inlineUser", "")),
                     inlinePass = SecretStore.decrypt(o.optString("inlinePass", "")),
                     lastOpened = o.optLong("lastOpened", 0L),
-                    createdAt = o.optLong("createdAt", 0L)
+                    createdAt = o.optLong("createdAt", 0L),
+                    email = o.optString("email", ""),
+                    status = runCatching {
+                        AccountStatus.valueOf(o.optString("status", ""))
+                    }.getOrDefault(AccountStatus.NOT_STARTED),
+                    note = o.optString("note", ""),
+                    registeredAt = o.optLong("registeredAt", 0L)
                 )
             }
             out.filter { it.slot in 1..MAX_MUSE_ACCOUNTS }
@@ -260,6 +413,10 @@ object MuseAccountStore {
                     put("inlinePass", SecretStore.encrypt(a.inlinePass))
                     put("lastOpened", a.lastOpened)
                     put("createdAt", a.createdAt)
+                    put("email", a.email)
+                    put("status", a.status.name)
+                    put("note", a.note)
+                    put("registeredAt", a.registeredAt)
                 })
             }
             File(ctx.filesDir, ACCOUNTS_FILE).writeText(arr.toString())
@@ -293,6 +450,161 @@ object MuseAccountStore {
         val acc = findAccount(ctx, slot) ?: return
         acc.lastOpened = System.currentTimeMillis()
         upsertAccount(ctx, acc)
+    }
+
+    /** استيراد تسميات حسابات دفعة واحدة (v2.0): سطر لكل حساب،
+     * يتجاهل الفارغ والتعليقات (#)، يتخطى المكرر (الاسم أو
+     * البريد)، يرفض المعطوب أو الحامل لسرّ مع رقمه وسببه،
+     * ويملأ الخانات الحرة فقط — ما زاد عن السعة يُرفض بسبب
+     * واضح ولا يُسقَط بصمت. المستورد يبدأ «لم يبدأ» وبلا بروكسي. */
+    fun importAccountLabels(ctx: Context, text: String): AccountImportReport {
+        val accounts = loadAccounts(ctx)
+        val names = accounts.map { it.name.trim().lowercase() }.toMutableSet()
+        val emails = accounts.map { it.email.trim().lowercase() }
+            .filter { it.isNotEmpty() }.toMutableSet()
+        val usedSlots = accounts.map { it.slot }.toMutableSet()
+        var added = 0
+        var duplicates = 0
+        val rejected = mutableListOf<Pair<Int, AccountLineError>>()
+        text.lines().take(500).forEachIndexed { idx, raw ->
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
+            val parsed = parseAccountLabelLine(line)
+            val pair = parsed.getOrNull()
+            if (pair == null) {
+                val errName = parsed.exceptionOrNull()?.message
+                    ?: AccountLineError.FORMAT.name
+                val err = runCatching { AccountLineError.valueOf(errName) }
+                    .getOrDefault(AccountLineError.FORMAT)
+                rejected += (idx + 1) to err
+                return@forEachIndexed
+            }
+            val (name, email) = pair
+            if (name.trim().lowercase() in names ||
+                (email.isNotEmpty() && email.lowercase() in emails)
+            ) {
+                duplicates++
+                return@forEachIndexed
+            }
+            val slot = (1..MAX_MUSE_ACCOUNTS).firstOrNull { it !in usedSlots }
+            if (slot == null) {
+                rejected += (idx + 1) to AccountLineError.CAPACITY
+                return@forEachIndexed
+            }
+            usedSlots += slot
+            names += name.trim().lowercase()
+            if (email.isNotEmpty()) emails += email.lowercase()
+            accounts += MuseAccount(
+                slot = slot,
+                name = name,
+                useProxy = false,
+                proxyId = "",
+                inlineHost = "",
+                inlinePort = 0,
+                inlineUser = "",
+                inlinePass = "",
+                lastOpened = 0L,
+                createdAt = System.currentTimeMillis(),
+                email = email,
+                status = AccountStatus.NOT_STARTED,
+                note = "",
+                registeredAt = 0L
+            )
+            added++
+        }
+        if (added > 0) saveAccounts(ctx, accounts)
+        return AccountImportReport(added, duplicates, rejected)
+    }
+
+    /** نسخة المدير الاحتياطية (v2.0): تسميات وحالات وملاحظات
+     * وتواريخ تسجيل فقط — لا جلسات ولا بيانات بروكسي ولا أي
+     * سرّ من أي نوع يخرج في هذا الملف. */
+    fun exportManagerBackup(ctx: Context): String {
+        val arr = JSONArray()
+        loadAccounts(ctx).forEach { a ->
+            arr.put(JSONObject().apply {
+                put("name", a.name)
+                put("email", a.email)
+                put("status", a.status.name)
+                put("note", a.note)
+                put("registeredAt", a.registeredAt)
+            })
+        }
+        return JSONObject().apply {
+            put("app", "ocean-agents")
+            put("kind", "muse-accounts-backup")
+            put("version", 1)
+            put("exportedAt", System.currentTimeMillis())
+            put("accounts", arr)
+        }.toString(2)
+    }
+
+    /** استيراد نسخة المدير: دمج — المطابق بالبريد أو الاسم
+     * تُحدَّث حالته وملاحظته وتاريخه، والجديد يملأ خانة حرة،
+     * وما زاد عن السعة أو عطُب يُتخطى ويُعدّ. ملف بصيغة أخرى
+     * يُرفض كله برسالة صادقة (null). */
+    fun importManagerBackup(ctx: Context, text: String): BackupImportReport? {
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
+        if (root.optString("kind") != "muse-accounts-backup") return null
+        val arr = root.optJSONArray("accounts") ?: return null
+        val accounts = loadAccounts(ctx)
+        val usedSlots = accounts.map { it.slot }.toMutableSet()
+        var added = 0
+        var updated = 0
+        var skipped = 0
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i)
+            val name = o?.optString("name", "")?.trim() ?: ""
+            if (o == null || name.isEmpty()) {
+                skipped++
+                continue
+            }
+            val email = o.optString("email", "").trim()
+            val status = runCatching {
+                AccountStatus.valueOf(o.optString("status", ""))
+            }.getOrDefault(AccountStatus.NOT_STARTED)
+            val note = o.optString("note", "")
+            val registeredAt = o.optLong("registeredAt", 0L)
+            val existing = accounts.firstOrNull {
+                (email.isNotEmpty() && it.email.equals(email, ignoreCase = true)) ||
+                    it.name.equals(name, ignoreCase = true)
+            }
+            if (existing != null) {
+                existing.status = status
+                existing.note = note
+                existing.registeredAt = registeredAt
+                if (existing.email.isEmpty() && email.isNotEmpty()) {
+                    existing.email = email
+                }
+                updated++
+            } else {
+                val slot = (1..MAX_MUSE_ACCOUNTS).firstOrNull { it !in usedSlots }
+                if (slot == null) {
+                    skipped++
+                    continue
+                }
+                usedSlots += slot
+                accounts += MuseAccount(
+                    slot = slot,
+                    name = name,
+                    useProxy = false,
+                    proxyId = "",
+                    inlineHost = "",
+                    inlinePort = 0,
+                    inlineUser = "",
+                    inlinePass = "",
+                    lastOpened = 0L,
+                    createdAt = System.currentTimeMillis(),
+                    email = email,
+                    status = status,
+                    note = note,
+                    registeredAt = registeredAt
+                )
+                added++
+            }
+        }
+        if (added > 0 || updated > 0) saveAccounts(ctx, accounts)
+        return BackupImportReport(added, updated, skipped)
     }
 
     // ---------- البروكسيات المستوردة ----------
@@ -441,6 +753,31 @@ fun museLastOpenedLabel(account: MuseAccount): String {
     return trf("آخر فتح: %s", fmt.format(Date(account.lastOpened)))
 }
 
+fun museRegisteredLabel(account: MuseAccount): String {
+    if (account.registeredAt <= 0L) return tr("تاريخ التسجيل: غير محدد")
+    val fmt = SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US)
+    return trf("سُجّل: %s", fmt.format(Date(account.registeredAt)))
+}
+
+/** شارة حالة ملوّنة — الضغط عليها يفتح منتقي الحالة إن مُرّر
+ * onClick (في المدير)، وبلا ضغط في درج الجلسة. */
+@Composable
+fun AccountStatusChip(status: AccountStatus, onClick: (() -> Unit)? = null) {
+    val base = Modifier
+        .clip(RoundedCornerShape(50))
+        .background(accountStatusColor(status))
+    Box(
+        (if (onClick != null) base.clickable { onClick() } else base)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(
+            accountStatusLabel(status),
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White
+        )
+    }
+}
+
 fun proxyLineErrorLabel(err: ProxyLineError): String = when (err) {
     ProxyLineError.FORMAT -> tr("صيغة غير صحيحة — المتوقع host:port أو host:port:user:pass")
     ProxyLineError.HOST -> tr("المضيف فارغ أو فيه مسافات")
@@ -469,7 +806,24 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
     var importText by remember { mutableStateOf("") }
     var importReport by remember { mutableStateOf<ProxyImportReport?>(null) }
     var checkingId by remember { mutableStateOf("") }
+    var searchQuery by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf<AccountStatus?>(null) }
+    var statusFor by remember { mutableStateOf<MuseAccount?>(null) }
+    var showLabelImport by remember { mutableStateOf(false) }
+    var labelText by remember { mutableStateOf("") }
+    var labelReport by remember { mutableStateOf<AccountImportReport?>(null) }
+    var showBackup by remember { mutableStateOf(false) }
+    var backupReport by remember { mutableStateOf<BackupImportReport?>(null) }
+    var nowTick by remember { mutableStateOf(System.currentTimeMillis()) }
     val scope = rememberCoroutineScope()
+
+    // تحديث عدّادات 48 ساعة كل دقيقة أثناء فتح الشاشة (بصري فقط).
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            nowTick = System.currentTimeMillis()
+        }
+    }
 
     fun refresh() {
         accounts = MuseAccountStore.loadAccounts(ctx)
@@ -495,8 +849,72 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
         }
     }
 
+    val labelFileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            val text = runCatching {
+                ctx.contentResolver.openInputStream(uri)?.bufferedReader()
+                    ?.use { it.readText().take(200_000) } ?: ""
+            }.getOrDefault("")
+            if (text.isBlank()) {
+                notice = tr("تعذّرت قراءة الملف أو كان فارغاً.")
+            } else {
+                labelText = text
+                labelReport = MuseAccountStore.importAccountLabels(ctx, text)
+                refresh()
+            }
+            showLabelImport = true
+        }
+    }
+
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val ok = runCatching {
+                ctx.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
+                    it.write(MuseAccountStore.exportManagerBackup(ctx))
+                } != null
+            }.getOrDefault(false)
+            notice = if (ok) {
+                tr("حُفظت نسخة المدير الاحتياطية — تسميات وحالات وملاحظات وتواريخ فقط، بلا جلسات ولا أسرار.")
+            } else {
+                tr("تعذّر حفظ ملف النسخة الاحتياطية.")
+            }
+        }
+    }
+
+    val backupImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val text = runCatching {
+                ctx.contentResolver.openInputStream(uri)?.bufferedReader()
+                    ?.use { it.readText().take(500_000) } ?: ""
+            }.getOrDefault("")
+            val report = if (text.isBlank()) null
+            else MuseAccountStore.importManagerBackup(ctx, text)
+            if (report == null) {
+                notice = tr("هذا الملف ليس نسخة مدير احتياطية صالحة — لم يتغير شيء.")
+            } else {
+                backupReport = report
+                refresh()
+            }
+            showBackup = true
+        }
+    }
+
     val usedProxyIds = accounts.filter { it.useProxy }.map { it.proxyId }.toSet()
     val freeProxies = proxies.count { it.id !in usedProxyIds }
+    val query = searchQuery.trim().lowercase()
+    val visibleAccounts = accounts.filter { account ->
+        (statusFilter == null || account.status == statusFilter) &&
+            (query.isEmpty() ||
+                account.name.lowercase().contains(query) ||
+                account.email.lowercase().contains(query) ||
+                account.note.lowercase().contains(query))
+    }
 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -554,10 +972,79 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
             ),
             style = MaterialTheme.typography.bodySmall
         )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Card(
+                Modifier.weight(1f).combinedClickable(onClick = { showLabelImport = true })
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Filled.AccountCircle, contentDescription = null)
+                    Text(tr("استيراد حسابات (TXT)"), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        tr("تسميات دفعة واحدة: الاسم أو البريد — بلا كلمات مرور"),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+            Card(
+                Modifier.weight(1f).combinedClickable(onClick = { showBackup = true })
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Filled.Shield, contentDescription = null)
+                    Text(tr("نسخة المدير الاحتياطية"), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        tr("تصدير واستيراد الحالات والملاحظات والتواريخ"),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            singleLine = true,
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            label = { Text(tr("بحث بالاسم أو البريد أو الملاحظة")) },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = statusFilter == null,
+                onClick = { statusFilter = null },
+                label = { Text(trf("الكل (%s)", accounts.size.toString())) }
+            )
+            AccountStatus.entries.forEach { status ->
+                FilterChip(
+                    selected = statusFilter == status,
+                    onClick = {
+                        statusFilter = if (statusFilter == status) null else status
+                    },
+                    label = {
+                        Text(
+                            trf(
+                                "%s (%s)",
+                                accountStatusLabel(status),
+                                accounts.count { it.status == status }.toString()
+                            )
+                        )
+                    }
+                )
+            }
+        }
         if (accounts.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(
                     tr("لا حسابات بعد — اضغط «+ إضافة حساب» بالأسفل، سمِّ الحساب، ثم افتحه وسجّل دخولك يدوياً مرة واحدة وتبقى جلسته محفوظة في بروفايله المعزول."),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+            }
+        } else if (visibleAccounts.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(
+                    tr("لا حساب يطابق البحث أو مرشح الحالة — غيّر كلمة البحث أو اختر «الكل»."),
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
@@ -567,7 +1054,7 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
                 Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(accounts, key = { it.slot }) { account ->
+                items(visibleAccounts, key = { it.slot }) { account ->
                     Card(
                         Modifier.fillMaxWidth().combinedClickable(
                             onClick = { openMuseAccount(ctx, account.slot) },
@@ -575,11 +1062,43 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
                         )
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(account.name, style = MaterialTheme.typography.titleMedium)
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    account.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AccountStatusChip(account.status) { statusFor = account }
+                            }
+                            if (account.email.isNotEmpty()) {
+                                Text(
+                                    account.email,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
                             Text(
                                 museProxyStatusLabel(ctx, account),
                                 style = MaterialTheme.typography.bodyMedium
                             )
+                            redemptionCountdown(account, nowTick)?.let { countdown ->
+                                Text(
+                                    countdown.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = countdownColor(countdown.level)
+                                )
+                            }
+                            if (account.note.isNotBlank()) {
+                                Text(
+                                    account.note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Text(
                                 museLastOpenedLabel(account) + " • " +
                                     tr("اضغط للفتح، واضغط مطولاً للإجراءات"),
@@ -619,6 +1138,9 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
             title = { Text(account.name) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { statusFor = account; actionsFor = null }) {
+                        Text(tr("تغيير الحالة"))
+                    }
                     TextButton(onClick = { renameFor = account; actionsFor = null }) {
                         Text(tr("إعادة تسمية"))
                     }
@@ -716,6 +1238,146 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
     }
     if (showGuide) {
         MuseGuideDialog(onDismiss = { showGuide = false })
+    }
+    statusFor?.let { account ->
+        AlertDialog(
+            onDismissRequest = { statusFor = null },
+            title = { Text(trf("حالة حساب «%s»", account.name)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        tr("حالة يدوية تضبطها أنت — التطبيق لا يتحقق من أي خدمة. «مسجّل» و«يحتاج تحقق» مع تاريخ تسجيل يُظهران عدّاد مهلة 48 ساعة على البطاقة."),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    AccountStatus.entries.forEach { status ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                account.status = status
+                                if ((status == AccountStatus.REGISTERED ||
+                                        status == AccountStatus.NEEDS_VERIFY) &&
+                                    account.registeredAt <= 0L
+                                ) {
+                                    account.registeredAt = System.currentTimeMillis()
+                                }
+                                MuseAccountStore.upsertAccount(ctx, account)
+                                notice = trf(
+                                    "حالة «%s» الآن: %s",
+                                    account.name,
+                                    accountStatusLabel(status)
+                                )
+                                statusFor = null
+                                refresh()
+                            },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = account.status == status,
+                                onClick = null
+                            )
+                            AccountStatusChip(status)
+                        }
+                    }
+                    Text(
+                        museRegisteredLabel(account),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { statusFor = null }) { Text(tr("إغلاق")) }
+            }
+        )
+    }
+    if (showLabelImport) {
+        AlertDialog(
+            onDismissRequest = { showLabelImport = false },
+            title = { Text(tr("استيراد حسابات (TXT)")) },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 540.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        tr("كل سطر حساب واحد: الاسم، أو البريد، أو الاسم,البريد (الفواصل , أو | أو ;). الأسطر الفارغة والتعليقات (#) تُتجاهل، والمكرر يُتخطى، وما زاد عن 12 حساباً يُرفض بسبب واضح. تسميات فقط — أي سطر فيه حقل إضافي قد يكون كلمة مرور أو رمزاً يُرفض، فنحن لا نستورد أسراراً أبداً. المستورد يبدأ بحالة «لم يبدأ» وبلا بروكسي."),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = labelText,
+                        onValueChange = { labelText = it },
+                        label = { Text(tr("الصق الحسابات هنا (سطر لكل حساب)")) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp, max = 160.dp)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            labelReport = MuseAccountStore.importAccountLabels(ctx, labelText)
+                            refresh()
+                        }) { Text(tr("استيراد النص")) }
+                        OutlinedButton(onClick = { labelFileLauncher.launch("*/*") }) {
+                            Text(tr("اختيار ملف .txt"))
+                        }
+                    }
+                    labelReport?.let { report ->
+                        Text(
+                            trf(
+                                "أُضيف %s • مكرر تُخطّي %s • مرفوض %s",
+                                report.added.toString(),
+                                report.duplicates.toString(),
+                                report.rejected.size.toString()
+                            ),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        report.rejected.take(20).forEach { (lineNo, err) ->
+                            Text(
+                                trf("السطر %s: %s", lineNo.toString(), accountLineErrorLabel(err)),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLabelImport = false }) { Text(tr("إغلاق")) }
+            }
+        )
+    }
+    if (showBackup) {
+        AlertDialog(
+            onDismissRequest = { showBackup = false },
+            title = { Text(tr("نسخة المدير الاحتياطية")) },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 540.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        tr("التصدير يحفظ ملف JSON فيه تسميات الحسابات وبريدها وحالاتها وملاحظاتها وتواريخ تسجيلها فقط — لا جلسات ولا بيانات بروكسي ولا أي سرّ. الاستيراد يدمج: المطابق بالبريد أو الاسم تُحدَّث حالته وملاحظته وتاريخه، والجديد يملأ خانة حرة حتى حد 12 حساباً."),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            backupExportLauncher.launch("ocean-muse-accounts-backup.json")
+                        }) { Text(tr("تصدير نسخة")) }
+                        OutlinedButton(onClick = {
+                            backupImportLauncher.launch(arrayOf("*/*"))
+                        }) { Text(tr("استيراد نسخة")) }
+                    }
+                    backupReport?.let { report ->
+                        Text(
+                            trf(
+                                "أُضيف %s • حُدّث %s • تُخطّي %s",
+                                report.added.toString(),
+                                report.updated.toString(),
+                                report.skipped.toString()
+                            ),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBackup = false }) { Text(tr("إغلاق")) }
+            }
+        )
     }
     if (showImport) {
         AlertDialog(
@@ -872,6 +1534,10 @@ fun MuseAccountFormDialog(
     onSaved: (String) -> Unit
 ) {
     var name by remember { mutableStateOf(existing?.name ?: "") }
+    var email by remember { mutableStateOf(existing?.email ?: "") }
+    var note by remember { mutableStateOf(existing?.note ?: "") }
+    var status by remember { mutableStateOf(existing?.status ?: AccountStatus.NOT_STARTED) }
+    var registeredAt by remember { mutableStateOf(existing?.registeredAt ?: 0L) }
     var useProxy by remember { mutableStateOf(existing?.useProxy ?: false) }
     var source by remember {
         mutableStateOf(
@@ -911,6 +1577,91 @@ fun MuseAccountFormDialog(
                     singleLine = true,
                     label = { Text(tr("اسم الحساب")) },
                     modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    singleLine = true,
+                    label = { Text(tr("البريد (تسمية للتنظيم فقط)")) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(tr("الحالة اليدوية"), style = MaterialTheme.typography.titleSmall)
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AccountStatus.entries.forEach { entry ->
+                        FilterChip(
+                            selected = status == entry,
+                            onClick = {
+                                status = entry
+                                if ((entry == AccountStatus.REGISTERED ||
+                                        entry == AccountStatus.NEEDS_VERIFY) &&
+                                    registeredAt <= 0L
+                                ) {
+                                    registeredAt = System.currentTimeMillis()
+                                }
+                            },
+                            label = { Text(accountStatusLabel(entry)) }
+                        )
+                    }
+                }
+                Text(
+                    if (registeredAt > 0L) {
+                        trf(
+                            "تاريخ التسجيل: %s",
+                            SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US)
+                                .format(Date(registeredAt))
+                        )
+                    } else {
+                        tr("تاريخ التسجيل: غير محدد")
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        registeredAt = System.currentTimeMillis()
+                    }) { Text(tr("الآن")) }
+                    OutlinedButton(onClick = {
+                        val cal = Calendar.getInstance().apply {
+                            if (registeredAt > 0L) timeInMillis = registeredAt
+                        }
+                        DatePickerDialog(
+                            ctx,
+                            { _, year, month, day ->
+                                TimePickerDialog(
+                                    ctx,
+                                    { _, hour, minute ->
+                                        registeredAt = Calendar.getInstance().apply {
+                                            set(year, month, day, hour, minute, 0)
+                                            set(Calendar.MILLISECOND, 0)
+                                        }.timeInMillis
+                                    },
+                                    cal.get(Calendar.HOUR_OF_DAY),
+                                    cal.get(Calendar.MINUTE),
+                                    true
+                                ).show()
+                            },
+                            cal.get(Calendar.YEAR),
+                            cal.get(Calendar.MONTH),
+                            cal.get(Calendar.DAY_OF_MONTH)
+                        ).show()
+                    }) { Text(tr("اختيار التاريخ والوقت")) }
+                    if (registeredAt > 0L) {
+                        OutlinedButton(onClick = { registeredAt = 0L }) {
+                            Text(tr("مسح التاريخ"))
+                        }
+                    }
+                }
+                Text(
+                    tr("عدّاد مهلة 48 ساعة يظهر على بطاقة الحساب لحالة «مسجّل» أو «يحتاج تحقق» مع تاريخ تسجيل — تنبيه بصري داخل التطبيق فقط، بلا إشعارات خلفية."),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text(tr("ملاحظة حرة")) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp, max = 110.dp)
                 )
                 Row(
                     Modifier.fillMaxWidth(),
@@ -1053,7 +1804,11 @@ fun MuseAccountFormDialog(
                         inlineUser = inlineUser,
                         inlinePass = inlinePass,
                         lastOpened = existing?.lastOpened ?: 0L,
-                        createdAt = existing?.createdAt ?: System.currentTimeMillis()
+                        createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                        email = email.trim(),
+                        status = status,
+                        note = note.trim(),
+                        registeredAt = registeredAt
                     )
                 )
                 onSaved(
@@ -1108,6 +1863,15 @@ fun MuseGuideDialog(onDismiss: () -> Unit) {
                 )
                 Text(
                     tr("تسجيل الدخول يدوي دائماً: التطبيق لا يحقن ولا يؤتمت ولا يكشط muse.ai، ولا يملأ كلمات المرور عنك. مسح الجلسة من الضغطة المطولة يمسح بروفايل الحساب فعلاً دون حذفه."),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(tr("٥) تنظيم الحسابات والحالات والعدّاد"), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    tr("لكل حساب حالة يدوية تضبطها أنت (لم يبدأ / مسجّل / تم الاسترداد / يحتاج تحقق) من شارة الحالة على بطاقته أو من حوار التعديل، مع بريد تسمية وملاحظة حرة وتاريخ تسجيل. لحالة «مسجّل» أو «يحتاج تحقق» يظهر عدّاد مهلة 48 ساعة من تاريخ التسجيل: برتقالي تحت 12 ساعة وأحمر بعد الانتهاء — تنبيه بصري داخل التطبيق فقط، بلا إشعارات خلفية، فافتح المدير لتفقّد المهلات."),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    tr("«استيراد حسابات (TXT)» يضيف تسميات دفعة واحدة (الاسم أو البريد أو الاسم,البريد) حتى حد 12 حساباً، ويرفض أي سطر فيه حقل إضافي قد يكون كلمة مرور. و«نسخة المدير الاحتياطية» تصدّر الحالات والملاحظات والتواريخ إلى ملف JSON وتستوردها بالدمج — بلا جلسات ولا أسرار. وابحث بالاسم أو البريد أو الملاحظة ورشّح بالحالة من أعلى القائمة."),
                     style = MaterialTheme.typography.bodyMedium
                 )
             }

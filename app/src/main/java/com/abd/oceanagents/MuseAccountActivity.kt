@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -32,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
@@ -321,6 +323,7 @@ open class MuseAccountActivity : ComponentActivity() {
                 val scope = rememberCoroutineScope()
                 var exitIp by remember { mutableStateOf("…") }
                 var showGuide by remember { mutableStateOf(false) }
+                var drawerSearch by remember { mutableStateOf("") }
                 val accounts = remember {
                     MuseAccountStore.loadAccounts(ctx)
                 }
@@ -395,11 +398,27 @@ open class MuseAccountActivity : ComponentActivity() {
                                         }
                                     }
                                 }
+                                OutlinedTextField(
+                                    value = drawerSearch,
+                                    onValueChange = { drawerSearch = it },
+                                    singleLine = true,
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Search, contentDescription = null)
+                                    },
+                                    label = { Text(tr("بحث بالاسم أو البريد أو الملاحظة")) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                                 Column(
                                     Modifier.weight(1f).verticalScroll(rememberScrollState()),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    accounts.forEach { other ->
+                                    val drawerQuery = drawerSearch.trim().lowercase()
+                                    accounts.filter { other ->
+                                        drawerQuery.isEmpty() ||
+                                            other.name.lowercase().contains(drawerQuery) ||
+                                            other.email.lowercase().contains(drawerQuery) ||
+                                            other.note.lowercase().contains(drawerQuery)
+                                    }.forEach { other ->
                                         Card(
                                             Modifier.fillMaxWidth().clickable {
                                                 if (other.slot != slot) {
@@ -421,6 +440,17 @@ open class MuseAccountActivity : ComponentActivity() {
                                                         } else "",
                                                     style = MaterialTheme.typography.titleMedium
                                                 )
+                                                AccountStatusChip(other.status)
+                                                redemptionCountdown(
+                                                    other,
+                                                    System.currentTimeMillis()
+                                                )?.let { countdown ->
+                                                    Text(
+                                                        countdown.text,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = countdownColor(countdown.level)
+                                                    )
+                                                }
                                                 Text(
                                                     museProxyStatusLabel(ctx, other),
                                                     style = MaterialTheme.typography.bodySmall
