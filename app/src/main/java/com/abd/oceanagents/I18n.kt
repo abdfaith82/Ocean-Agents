@@ -1567,5 +1567,6 @@ object Translations {
         "تغيّر IP خروج حساب «%s»" to "Exit IP changed for account \"%s\"",
         "الخروج الآن %s — افتح المدير لتأكيد الأساس الجديد أو تغيير البروكسي." to "Exit is now %s — open the manager to confirm the new baseline or change the proxy.",
         "فحص تسرب IP لحسابات Muse" to "Muse accounts IP leak check",
+        "الإصدار %s" to "Version %s",
     )
 }

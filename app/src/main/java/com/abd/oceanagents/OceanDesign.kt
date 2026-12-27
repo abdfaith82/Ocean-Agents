@@ -32,6 +32,10 @@ import kotlin.math.sin
  * مرسومة بمسارات Compose، وبطاقات زجاجية (سطح شفاف جزئياً
  * + حد رفيع + ظل ناعم). لا صور خارجية ولا bitmaps ثقيلة:
  * «الواقعية» هنا عمق وزجاج وتدرج، لا خامات فوتوغرافية. */
+/** إصدار التطبيق المعروض بشارة أعلى الواجهة (قاعدة عبد
+ * 2026-12-27: علامة إصدار واضحة أعلى كل تطبيق). */
+const val OCEAN_VERSION = "2.2"
+
 object OceanPalette {
     val DeepNavy = Color(0xFF041E33)
     val Abyss = Color(0xFF062A44)
@@ -123,6 +127,18 @@ fun OceanHeroHeader(
             ),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            Box(
+                Modifier.clip(RoundedCornerShape(50))
+                    .background(OceanPalette.Emerald.copy(alpha = 0.92f))
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    trf("الإصدار %s", OCEAN_VERSION),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
             Text(
                 title,
                 color = Color.White,
