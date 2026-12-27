@@ -13,14 +13,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** هوية بصرية ثابتة: أخضر هادئ، أسطح رمادية فاتحة، زوايا مستديرة، وخطوط عناوين أثقل.
- *
- * نظام التصميم الواحد (v1.3 — مصدر الحقيقة الوحيد للألوان
- * والخطوط والزوايا): كانت هناك لوحتان متوازيتان — Brand
- * الخضراء هنا ولوحة فايرفوكس الزرقاء/البنفسجية في
- * FirefoxTheme.kt — فتوحّدتا هنا. FirefoxTheme.kt الآن
- * غلاف رقيق يفوّض إلى AppTheme، وأسماء FirefoxColors
- * أسماء مستعارة لهذه اللوحة نفسها. */
+/** هوية بصرية ثابتة (v2.1 — عمق المحيط): كحلي عميق ← فيروزي
+ * ← زمردي العلامة #10B981، أسطح زجاجية فاتحة/داكنة، زوايا
+ * واسعة، وعناوين أثقل. نظام التصميم الواحد (مصدر الحقيقة
+ * الوحيد للألوان والخطوط والزوايا) — FirefoxTheme.kt غلاف
+ * رقيق يفوّض إلى AppTheme، ومكونات العمق والموجات والزجاج
+ * في OceanDesign.kt. */
 object Brand {
     val Green = Color(0xFF10B981)
     val GreenDark = Color(0xFF0B8A60)
@@ -29,37 +27,37 @@ object Brand {
 }
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF0E0E10), onPrimary = Color.White,
-    primaryContainer = Color(0xFFE6F6EF), onPrimaryContainer = Color(0xFF064E3B),
+    primary = Color(0xFF075E63), onPrimary = Color.White,
+    primaryContainer = Color(0xFFD7F2EC), onPrimaryContainer = Color(0xFF043B3E),
     secondary = Brand.GreenDark, onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE6F6EF), onSecondaryContainer = Color(0xFF064E3B),
-    tertiary = Brand.Green,
-    background = Color.White, onBackground = Color(0xFF111827),
-    surface = Color.White, onSurface = Color(0xFF111827),
-    surfaceVariant = Color(0xFFF3F4F6), onSurfaceVariant = Color(0xFF4B5563),
-    outline = Color(0xFFD1D5DB), outlineVariant = Color(0xFFE5E7EB),
+    secondaryContainer = Color(0xFFE0F5EC), onSecondaryContainer = Color(0xFF064E3B),
+    tertiary = Color(0xFF0891B2), onTertiary = Color.White,
+    background = Color(0xFFEFF7F6), onBackground = Color(0xFF0B2233),
+    surface = Color(0xFFFBFEFE), onSurface = Color(0xFF0B2233),
+    surfaceVariant = Color(0xFFDDEEEB), onSurfaceVariant = Color(0xFF3D5A66),
+    outline = Color(0xFF9FC6C2), outlineVariant = Color(0xFFCBE4E0),
     error = Brand.Red
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFFF3F4F6), onPrimary = Color(0xFF111111),
-    primaryContainer = Color(0xFF0F3D2E), onPrimaryContainer = Color(0xFFA7F3D0),
+    primary = Color(0xFF2DD4BF), onPrimary = Color(0xFF03211D),
+    primaryContainer = Color(0xFF0B3D4A), onPrimaryContainer = Color(0xFFBFEFE6),
     secondary = Brand.Green, onSecondary = Color(0xFF04261B),
     secondaryContainer = Color(0xFF0F3D2E), onSecondaryContainer = Color(0xFFA7F3D0),
-    tertiary = Brand.Green,
-    background = Color(0xFF0B0B0C), onBackground = Color(0xFFF3F4F6),
-    surface = Color(0xFF0B0B0C), onSurface = Color(0xFFF3F4F6),
-    surfaceVariant = Color(0xFF1A1B1E), onSurfaceVariant = Color(0xFF9CA3AF),
-    outline = Color(0xFF3A3C41), outlineVariant = Color(0xFF26282C),
+    tertiary = Color(0xFF38BDF8), onTertiary = Color(0xFF04263B),
+    background = Color(0xFF04141F), onBackground = Color(0xFFE6F4F1),
+    surface = Color(0xFF0A2233), onSurface = Color(0xFFE6F4F1),
+    surfaceVariant = Color(0xFF10314A), onSurfaceVariant = Color(0xFFA8C6CE),
+    outline = Color(0xFF2A5A6E), outlineVariant = Color(0xFF1B4256),
     error = Color(0xFFFF8A8A)
 )
 
 private val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(30.dp)
 )
 
 /** أنماط النص الموحّدة: أحجام فايرفوكس (عناوين 16sp

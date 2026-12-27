@@ -483,6 +483,7 @@ class MainActivity : ComponentActivity() {
                     // v1.5: شاشة Mysterium dVPN (عقدة + اقتراحات).
                     MysteriumScreen(ctx = ctx, onBack = { managerScreen = null }, onNeedPermission = onNeedPermission)
                 } else {
+                OceanScreenBackground(dark = darkTheme, modifier = Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxSize()) {
                 Column(
                     Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
@@ -539,10 +540,14 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                    // v2.1: ترويسة بطولية بهوية المحيط.
+                    OceanHeroHeader(
+                        title = "Ocean Agents",
+                        subtitle = tr("محيط الوكلاء"),
+                        tagline = tr("متصفح معزول ووكلاء أذكياء — عمق واحد، تحكم كامل")
+                    )
                     Text(
-                        "Underwater — متصفح على نواة فايرفوكس الحقيقية (GeckoView). " +
-                            "كل تبويب بيئة منفصلة: عملية خاصة، ملف تعريف خاص، " +
-                            "بروكسي خاص، وبصمة خاصة فيه.",
+                        tr("كل تبويب بيئة منفصلة على نواة فايرفوكس الحقيقية (GeckoView): عملية خاصة، ملف تعريف خاص، بروكسي خاص، وبصمة خاصة فيه."),
                         style = MaterialTheme.typography.bodyMedium
                     )
                     if (notice.isNotEmpty()) {
@@ -1065,6 +1070,7 @@ class MainActivity : ComponentActivity() {
                             OutlinedButton(onClick = { deletingTab = null }) { Text("إلغاء") }
                         }
                     )
+                }
                 }
             }
         }

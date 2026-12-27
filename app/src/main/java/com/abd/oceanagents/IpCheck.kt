@@ -90,6 +90,45 @@ object IpCheck {
         return fetchViaSocksAuth(proxy.host, proxy.port, proxy.user, proxy.pass)
     }
 
+    /** معلومات خروج حساب Muse الكاملة (IP + بلد) عبر بروكسيه
+     * (v2.1 — كشف التسرب): ipinfo.io عبر مرحّل الحساب الحيّ إن
+     * كانت جلسته مفتوحة، وإلا مرحّل مؤقت بنفس البيانات، وبلا
+     * مصادقة مباشرة عبر البروكسي. حساب مباشر = معلومات
+     * الاتصال المباشر. بروكسي مفقود = null بصراحة. */
+    fun fetchIpInfoForMuseAccount(ctx: Context, account: MuseAccount): IpInfo? {
+        if (!account.useProxy) return fetchIpInfo(null)
+        val proxy = MuseAccountStore.resolvedProxy(ctx, account) ?: return null
+        if (proxy.user.isBlank()) {
+            return fetchIpInfo(
+                Proxy(Proxy.Type.SOCKS, InetSocketAddress(proxy.host, proxy.port))
+            )
+        }
+        val relayPort = MuseAccountStore.readRelayPort(ctx, account.slot)
+        if (relayPort != null) {
+            fetchIpInfo(
+                Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", relayPort))
+            )?.let { return it }
+        }
+        val relay = LocalSocksRelay(
+            service = null,
+            upstreamHost = proxy.host,
+            upstreamPort = proxy.port,
+            upstreamUser = proxy.user,
+            upstreamPass = proxy.pass,
+            onProtectionFallback = {}
+        )
+        return try {
+            relay.start()
+            fetchIpInfo(
+                Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", relay.tcpPort))
+            )
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { relay.stop() }
+        }
+    }
+
     fun fetchForTab(ctx: Context, tab: TabRecord): String? {
         return when (val route = routeForTab(ctx, tab)) {
             is Route.Direct -> fetch(null)

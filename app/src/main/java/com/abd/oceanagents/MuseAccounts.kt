@@ -41,10 +41,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -128,7 +130,30 @@ data class MuseAccount(
     var status: AccountStatus = AccountStatus.NOT_STARTED,
     var note: String = "",
     /** وقت التسجيل اليدوي (ms) — منه يُحسب عدّاد 48 ساعة. 0 = غير محدد. */
-    var registeredAt: Long = 0L
+    var registeredAt: Long = 0L,
+    /** v2.1 عدّاد استعمال يدوي 0–100 — التطبيق لا يقرأ استعمال
+     * Muse آلياً، المستخدم يرفعه بنفسه. */
+    var usagePercent: Int = 0,
+    /** عتبة تحذير الاستعمال (افتراضي 80%). */
+    var usageWarnThreshold: Int = 80,
+    /** موعد تجدد العدّاد (ms). 0 = بلا موعد. */
+    var usageResetAt: Long = 0L,
+    var usagePeriod: UsagePeriod = UsagePeriod.ONCE,
+    /** زمن جلسة الحساب الحيّة على هذا الجهاز (قياس محلي). */
+    var sessionTodaySeconds: Long = 0L,
+    var sessionTotalSeconds: Long = 0L,
+    var sessionDayKey: String = "",
+    /** v2.1 أساس IP الخروج المتوقع من آخر فحص سليم مؤكد. */
+    var baselineIp: String = "",
+    var baselineCountry: String = "",
+    var baselineAt: Long = 0L,
+    var lastCheckAt: Long = 0L,
+    var lastCheckIp: String = "",
+    var lastCheckCountry: String = "",
+    var lastCheckResult: IpCheckResult = IpCheckResult.NONE,
+    var checkLog: List<IpCheckLogEntry> = emptyList(),
+    /** فحص تسرب خلفي اختياري كل 15 دقيقة على الأقل. */
+    var bgCheckEnabled: Boolean = false
 )
 
 /** حالة الحساب اليدوية (v2.0) — يضبطها المستخدم بنفسه،
@@ -296,6 +321,37 @@ object MuseAccountStore {
     private const val ACCOUNTS_FILE = "muse_accounts.json"
     private const val PROXIES_FILE = "muse_proxies.json"
 
+    /** سجل فحوص IP من JSON (آخر 10) — قراءة متسامحة. */
+    fun parseCheckLog(arr: JSONArray?): List<IpCheckLogEntry> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<IpCheckLogEntry>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out += IpCheckLogEntry(
+                at = o.optLong("at", 0L),
+                ip = o.optString("ip", ""),
+                country = o.optString("country", ""),
+                result = runCatching {
+                    IpCheckResult.valueOf(o.optString("result", ""))
+                }.getOrDefault(IpCheckResult.NONE)
+            )
+        }
+        return out.takeLast(MuseMonitor.MAX_LOG_ENTRIES)
+    }
+
+    fun checkLogJson(log: List<IpCheckLogEntry>): JSONArray {
+        val arr = JSONArray()
+        log.takeLast(MuseMonitor.MAX_LOG_ENTRIES).forEach { entry ->
+            arr.put(JSONObject().apply {
+                put("at", entry.at)
+                put("ip", entry.ip)
+                put("country", entry.country)
+                put("result", entry.result.name)
+            })
+        }
+        return arr
+    }
+
     fun profileDir(ctx: Context, slot: Int): File =
         File(ctx.filesDir, "gecko-profile-muse-$slot")
 
@@ -390,7 +446,28 @@ object MuseAccountStore {
                         AccountStatus.valueOf(o.optString("status", ""))
                     }.getOrDefault(AccountStatus.NOT_STARTED),
                     note = o.optString("note", ""),
-                    registeredAt = o.optLong("registeredAt", 0L)
+                    registeredAt = o.optLong("registeredAt", 0L),
+                    usagePercent = o.optInt("usagePercent", 0).coerceIn(0, 100),
+                    usageWarnThreshold = o.optInt("usageWarnThreshold", 80)
+                        .coerceIn(1, 100),
+                    usageResetAt = o.optLong("usageResetAt", 0L),
+                    usagePeriod = runCatching {
+                        UsagePeriod.valueOf(o.optString("usagePeriod", ""))
+                    }.getOrDefault(UsagePeriod.ONCE),
+                    sessionTodaySeconds = o.optLong("sessionTodaySeconds", 0L),
+                    sessionTotalSeconds = o.optLong("sessionTotalSeconds", 0L),
+                    sessionDayKey = o.optString("sessionDayKey", ""),
+                    baselineIp = o.optString("baselineIp", ""),
+                    baselineCountry = o.optString("baselineCountry", ""),
+                    baselineAt = o.optLong("baselineAt", 0L),
+                    lastCheckAt = o.optLong("lastCheckAt", 0L),
+                    lastCheckIp = o.optString("lastCheckIp", ""),
+                    lastCheckCountry = o.optString("lastCheckCountry", ""),
+                    lastCheckResult = runCatching {
+                        IpCheckResult.valueOf(o.optString("lastCheckResult", ""))
+                    }.getOrDefault(IpCheckResult.NONE),
+                    checkLog = parseCheckLog(o.optJSONArray("checkLog")),
+                    bgCheckEnabled = o.optBoolean("bgCheckEnabled", false)
                 )
             }
             out.filter { it.slot in 1..MAX_MUSE_ACCOUNTS }
@@ -417,6 +494,22 @@ object MuseAccountStore {
                     put("status", a.status.name)
                     put("note", a.note)
                     put("registeredAt", a.registeredAt)
+                    put("usagePercent", a.usagePercent)
+                    put("usageWarnThreshold", a.usageWarnThreshold)
+                    put("usageResetAt", a.usageResetAt)
+                    put("usagePeriod", a.usagePeriod.name)
+                    put("sessionTodaySeconds", a.sessionTodaySeconds)
+                    put("sessionTotalSeconds", a.sessionTotalSeconds)
+                    put("sessionDayKey", a.sessionDayKey)
+                    put("baselineIp", a.baselineIp)
+                    put("baselineCountry", a.baselineCountry)
+                    put("baselineAt", a.baselineAt)
+                    put("lastCheckAt", a.lastCheckAt)
+                    put("lastCheckIp", a.lastCheckIp)
+                    put("lastCheckCountry", a.lastCheckCountry)
+                    put("lastCheckResult", a.lastCheckResult.name)
+                    put("checkLog", checkLogJson(a.checkLog))
+                    put("bgCheckEnabled", a.bgCheckEnabled)
                 })
             }
             File(ctx.filesDir, ACCOUNTS_FILE).writeText(arr.toString())
@@ -528,12 +621,30 @@ object MuseAccountStore {
                 put("status", a.status.name)
                 put("note", a.note)
                 put("registeredAt", a.registeredAt)
+                // v2.1: عدّاد الاستعمال اليدوي وأساس IP وسجل
+                // الفحوص — بيانات تنظيم محلية، لا أسرار فيها.
+                put("usagePercent", a.usagePercent)
+                put("usageWarnThreshold", a.usageWarnThreshold)
+                put("usageResetAt", a.usageResetAt)
+                put("usagePeriod", a.usagePeriod.name)
+                put("sessionTodaySeconds", a.sessionTodaySeconds)
+                put("sessionTotalSeconds", a.sessionTotalSeconds)
+                put("sessionDayKey", a.sessionDayKey)
+                put("baselineIp", a.baselineIp)
+                put("baselineCountry", a.baselineCountry)
+                put("baselineAt", a.baselineAt)
+                put("lastCheckAt", a.lastCheckAt)
+                put("lastCheckIp", a.lastCheckIp)
+                put("lastCheckCountry", a.lastCheckCountry)
+                put("lastCheckResult", a.lastCheckResult.name)
+                put("checkLog", checkLogJson(a.checkLog))
+                put("bgCheckEnabled", a.bgCheckEnabled)
             })
         }
         return JSONObject().apply {
             put("app", "ocean-agents")
             put("kind", "muse-accounts-backup")
-            put("version", 1)
+            put("version", 2)
             put("exportedAt", System.currentTimeMillis())
             put("accounts", arr)
         }.toString(2)
@@ -565,6 +676,31 @@ object MuseAccountStore {
             }.getOrDefault(AccountStatus.NOT_STARTED)
             val note = o.optString("note", "")
             val registeredAt = o.optLong("registeredAt", 0L)
+            // v2.1: حقول الاستعمال والفحص (غيابها في نسخة v1
+            // يعني القيم الافتراضية — الاستيراد يبقى متوافقاً).
+            fun applyMonitorFields(target: MuseAccount) {
+                target.usagePercent = o.optInt("usagePercent", 0).coerceIn(0, 100)
+                target.usageWarnThreshold = o.optInt("usageWarnThreshold", 80)
+                    .coerceIn(1, 100)
+                target.usageResetAt = o.optLong("usageResetAt", 0L)
+                target.usagePeriod = runCatching {
+                    UsagePeriod.valueOf(o.optString("usagePeriod", ""))
+                }.getOrDefault(UsagePeriod.ONCE)
+                target.sessionTodaySeconds = o.optLong("sessionTodaySeconds", 0L)
+                target.sessionTotalSeconds = o.optLong("sessionTotalSeconds", 0L)
+                target.sessionDayKey = o.optString("sessionDayKey", "")
+                target.baselineIp = o.optString("baselineIp", "")
+                target.baselineCountry = o.optString("baselineCountry", "")
+                target.baselineAt = o.optLong("baselineAt", 0L)
+                target.lastCheckAt = o.optLong("lastCheckAt", 0L)
+                target.lastCheckIp = o.optString("lastCheckIp", "")
+                target.lastCheckCountry = o.optString("lastCheckCountry", "")
+                target.lastCheckResult = runCatching {
+                    IpCheckResult.valueOf(o.optString("lastCheckResult", ""))
+                }.getOrDefault(IpCheckResult.NONE)
+                target.checkLog = parseCheckLog(o.optJSONArray("checkLog"))
+                target.bgCheckEnabled = o.optBoolean("bgCheckEnabled", false)
+            }
             val existing = accounts.firstOrNull {
                 (email.isNotEmpty() && it.email.equals(email, ignoreCase = true)) ||
                     it.name.equals(name, ignoreCase = true)
@@ -573,6 +709,7 @@ object MuseAccountStore {
                 existing.status = status
                 existing.note = note
                 existing.registeredAt = registeredAt
+                applyMonitorFields(existing)
                 if (existing.email.isEmpty() && email.isNotEmpty()) {
                     existing.email = email
                 }
@@ -584,7 +721,7 @@ object MuseAccountStore {
                     continue
                 }
                 usedSlots += slot
-                accounts += MuseAccount(
+                val created = MuseAccount(
                     slot = slot,
                     name = name,
                     useProxy = false,
@@ -600,6 +737,8 @@ object MuseAccountStore {
                     note = note,
                     registeredAt = registeredAt
                 )
+                applyMonitorFields(created)
+                accounts += created
                 added++
             }
         }
@@ -817,17 +956,24 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
     var nowTick by remember { mutableStateOf(System.currentTimeMillis()) }
     val scope = rememberCoroutineScope()
 
-    // تحديث عدّادات 48 ساعة كل دقيقة أثناء فتح الشاشة (بصري فقط).
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(60_000L)
-            nowTick = System.currentTimeMillis()
-        }
-    }
-
     fun refresh() {
         accounts = MuseAccountStore.loadAccounts(ctx)
         proxies = MuseAccountStore.loadProxies(ctx)
+    }
+
+    // تحديث عدّادات 48 ساعة كل دقيقة أثناء فتح الشاشة (بصري فقط).
+    // v2.1: تجدد الاستعمال المستحق يُطبَّق عند فتح المدير،
+    // وجدولة الفحص الخلفي تُزامَن مع مفاتيح الحسابات.
+    LaunchedEffect(Unit) {
+        MuseMonitor.applyDueResets(ctx)
+        MuseMonitor.scheduleBackground(ctx)
+        refresh()
+        while (true) {
+            delay(60_000L)
+            nowTick = System.currentTimeMillis()
+            MuseMonitor.applyDueResets(ctx)
+            refresh()
+        }
     }
 
     val fileLauncher = rememberLauncherForActivityResult(
@@ -917,6 +1063,12 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OceanHeroHeader(
+            title = "Ocean Agents",
+            subtitle = tr("محيط الوكلاء — حسابات Muse"),
+            tagline = tr("جلسة وبروكسي معزولان لكل حساب، ومراقبة استعمال وتسرب IP"),
+            compact = true
+        )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             IconButton(onClick = onBack) {
                 Icon(Icons.Filled.ArrowBack, contentDescription = tr("رجوع"))
@@ -1055,7 +1207,7 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(visibleAccounts, key = { it.slot }) { account ->
-                    Card(
+                    GlassCard(
                         Modifier.fillMaxWidth().combinedClickable(
                             onClick = { openMuseAccount(ctx, account.slot) },
                             onLongClick = { actionsFor = account }
@@ -1083,6 +1235,72 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
                             Text(
                                 museProxyStatusLabel(ctx, account),
                                 style = MaterialTheme.typography.bodyMedium
+                            )
+                            // v2.1: عدّاد استعمال يدوي + أزرار سريعة.
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    trf(
+                                        "الاستعمال اليدوي: %s٪",
+                                        account.usagePercent.toString()
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MuseMonitor.usageColor(account),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(onClick = {
+                                    account.usagePercent =
+                                        (account.usagePercent + 1).coerceAtMost(100)
+                                    MuseAccountStore.upsertAccount(ctx, account)
+                                    refresh()
+                                }) { Text(tr("+1٪")) }
+                                OutlinedButton(onClick = {
+                                    account.usagePercent =
+                                        (account.usagePercent + 5).coerceAtMost(100)
+                                    MuseAccountStore.upsertAccount(ctx, account)
+                                    refresh()
+                                }) { Text(tr("+5٪")) }
+                                OutlinedButton(onClick = {
+                                    account.usagePercent = 0
+                                    MuseAccountStore.upsertAccount(ctx, account)
+                                    refresh()
+                                }) { Text(tr("تصفير")) }
+                            }
+                            LinearProgressIndicator(
+                                progress = { account.usagePercent / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MuseMonitor.usageColor(account)
+                            )
+                            MuseMonitor.usageWarningText(account)?.let { warning ->
+                                Text(
+                                    warning,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MuseMonitor.usageColor(account)
+                                )
+                            }
+                            Text(
+                                trf(
+                                    "زمن الجلسة على هذا الجهاز — اليوم: %s • الكلي: %s",
+                                    MuseMonitor.formatDuration(
+                                        MuseMonitor.sessionTodaySeconds(account)
+                                    ),
+                                    MuseMonitor.formatDuration(
+                                        account.sessionTotalSeconds
+                                    )
+                                ),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                MuseMonitor.lastCheckLabel(account),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (account.useProxy) {
+                                    ipCheckResultColor(account.lastCheckResult)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                             redemptionCountdown(account, nowTick)?.let { countdown ->
                                 Text(
@@ -1146,6 +1364,34 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
                     }
                     TextButton(onClick = { editing = account; showForm = true; actionsFor = null }) {
                         Text(tr("تعديل الحساب والبروكسي"))
+                    }
+                    if (account.useProxy) {
+                        TextButton(onClick = {
+                            actionsFor = null
+                            notice = tr("جارٍ فحص تسرب IP…")
+                            scope.launch(Dispatchers.IO) {
+                                val outcome = MuseMonitor.runCheck(ctx, account.slot)
+                                withContext(Dispatchers.Main) {
+                                    notice = when (outcome?.result) {
+                                        IpCheckResult.OK -> trf(
+                                            "فحص IP سليم — الخروج %s",
+                                            outcome.ip
+                                        )
+                                        IpCheckResult.CHANGED -> trf(
+                                            "تغيّر IP الخروج — الآن %s، افتح تعديل الحساب لاعتماد الأساس الجديد إن كان متوقعاً.",
+                                            outcome.ip
+                                        )
+                                        IpCheckResult.LEAK ->
+                                            tr("تسرب محتمل: IP الخروج يطابق اتصالك المباشر — لا تستخدم الحساب قبل تغيير البروكسي.")
+                                        else ->
+                                            tr("فشل فحص IP — البروكسي لم يُعد IP خروج.")
+                                    }
+                                    refresh()
+                                }
+                            }
+                        }) {
+                            Text(tr("فحص تسرب IP الآن"))
+                        }
                     }
                     TextButton(onClick = { clearFor = account; actionsFor = null }) {
                         Text(tr("مسح الجلسة (كوكيز وتخزين) دون حذف الحساب"))
@@ -1560,6 +1806,26 @@ fun MuseAccountFormDialog(
     }
     var selectedProxyId by remember { mutableStateOf(existing?.proxyId ?: "") }
     var error by remember { mutableStateOf("") }
+    // v2.1 مراقبة الاستعمال وتسرب IP.
+    var usagePercent by remember {
+        mutableStateOf((existing?.usagePercent ?: 0).toFloat())
+    }
+    var usageExact by remember {
+        mutableStateOf((existing?.usagePercent ?: 0).toString())
+    }
+    var warnThreshold by remember {
+        mutableStateOf((existing?.usageWarnThreshold ?: 80).toFloat())
+    }
+    var usageResetAt by remember { mutableStateOf(existing?.usageResetAt ?: 0L) }
+    var usagePeriod by remember {
+        mutableStateOf(existing?.usagePeriod ?: UsagePeriod.ONCE)
+    }
+    var bgCheckEnabled by remember {
+        mutableStateOf(existing?.bgCheckEnabled ?: false)
+    }
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1662,6 +1928,234 @@ fun MuseAccountFormDialog(
                     onValueChange = { note = it },
                     label = { Text(tr("ملاحظة حرة")) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp, max = 110.dp)
+                )
+                // v2.1: عدّاد استعمال يدوي — بصراحة في الواجهة.
+                Text(tr("مراقبة الاستعمال"), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    tr("عدّاد يدوي — التطبيق لا يقرأ استعمال Muse آلياً. ارفع النسبة بنفسك (+1٪ و+5٪ على البطاقة أو من هنا) واضبط موعد التجدد."),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    trf("الاستعمال الحالي: %s٪", usagePercent.toInt().toString()),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Slider(
+                    value = usagePercent,
+                    onValueChange = {
+                        usagePercent = it
+                        usageExact = it.toInt().toString()
+                    },
+                    valueRange = 0f..100f,
+                    steps = 99
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = usageExact,
+                        onValueChange = { text ->
+                            usageExact = text.filter { it.isDigit() }.take(3)
+                            usageExact.toIntOrNull()?.let {
+                                usagePercent = it.coerceIn(0, 100).toFloat()
+                            }
+                        },
+                        singleLine = true,
+                        label = { Text(tr("نسبة دقيقة (0–100)")) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(onClick = {
+                        usagePercent = 0f
+                        usageExact = "0"
+                    }) { Text(tr("تصفير العدّاد")) }
+                }
+                Text(
+                    trf("عتبة التحذير: %s٪", warnThreshold.toInt().toString()),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Slider(
+                    value = warnThreshold,
+                    onValueChange = { warnThreshold = it },
+                    valueRange = 10f..100f,
+                    steps = 89
+                )
+                Text(
+                    if (usageResetAt > 0L) {
+                        trf(
+                            "موعد التجدد: %s",
+                            SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US)
+                                .format(Date(usageResetAt))
+                        )
+                    } else {
+                        tr("موعد التجدد: غير محدد")
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        val cal = Calendar.getInstance().apply {
+                            if (usageResetAt > 0L) timeInMillis = usageResetAt
+                        }
+                        DatePickerDialog(
+                            ctx,
+                            { _, year, month, day ->
+                                TimePickerDialog(
+                                    ctx,
+                                    { _, hour, minute ->
+                                        usageResetAt = Calendar.getInstance().apply {
+                                            set(year, month, day, hour, minute, 0)
+                                            set(Calendar.MILLISECOND, 0)
+                                        }.timeInMillis
+                                    },
+                                    cal.get(Calendar.HOUR_OF_DAY),
+                                    cal.get(Calendar.MINUTE),
+                                    true
+                                ).show()
+                            },
+                            cal.get(Calendar.YEAR),
+                            cal.get(Calendar.MONTH),
+                            cal.get(Calendar.DAY_OF_MONTH)
+                        ).show()
+                    }) { Text(tr("اختيار موعد التجدد")) }
+                    if (usageResetAt > 0L) {
+                        OutlinedButton(onClick = { usageResetAt = 0L }) {
+                            Text(tr("مسح الموعد"))
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    UsagePeriod.entries.forEach { period ->
+                        FilterChip(
+                            selected = usagePeriod == period,
+                            onClick = { usagePeriod = period },
+                            label = { Text(usagePeriodLabel(period)) }
+                        )
+                    }
+                }
+                Text(
+                    tr("عند مرور موعد التجدد تعود النسبة صفراً عند فتح المدير أو الجلسة التالي، ويتقدم الموعد بالدورة المختارة (مرة واحدة = يُلغى الموعد)."),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (existing != null) {
+                    Text(
+                        trf(
+                            "زمن الجلسة على هذا الجهاز — اليوم: %s • الكلي: %s",
+                            MuseMonitor.formatDuration(
+                                MuseMonitor.sessionTodaySeconds(existing)
+                            ),
+                            MuseMonitor.formatDuration(existing.sessionTotalSeconds)
+                        ),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    // v2.1: أساس IP وسجل الفحوص.
+                    Text(tr("فحص تسرب IP"), style = MaterialTheme.typography.titleSmall)
+                    if (!existing.useProxy) {
+                        Text(
+                            tr("بدون بروكسي — لا فحص تسرب"),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else {
+                        Text(
+                            if (existing.baselineIp.isNotBlank()) {
+                                trf(
+                                    "الأساس المتوقع: %s%s",
+                                    existing.baselineIp,
+                                    if (existing.baselineCountry.isNotBlank()) {
+                                        " (${existing.baselineCountry})"
+                                    } else ""
+                                )
+                            } else {
+                                tr("لا أساس بعد — يُضبط من أول فحص سليم قبل فتح الحساب.")
+                            },
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            MuseMonitor.lastCheckLabel(existing),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (existing.lastCheckIp.isNotBlank() &&
+                            existing.lastCheckIp != existing.baselineIp
+                        ) {
+                            OutlinedButton(onClick = {
+                                MuseMonitor.adoptBaseline(
+                                    ctx,
+                                    existing.slot,
+                                    existing.lastCheckIp,
+                                    existing.lastCheckCountry
+                                )
+                                error = tr("اعتُمد آخر IP مفحوص أساساً جديداً — أغلق النموذج وأعد فتحه لتراه.")
+                            }) { Text(tr("اعتماد آخر فحص أساساً")) }
+                        }
+                        if (existing.baselineIp.isNotBlank()) {
+                            OutlinedButton(onClick = {
+                                val acc = MuseAccountStore.findAccount(
+                                    ctx, existing.slot
+                                )
+                                if (acc != null) {
+                                    acc.baselineIp = ""
+                                    acc.baselineCountry = ""
+                                    acc.baselineAt = 0L
+                                    MuseAccountStore.upsertAccount(ctx, acc)
+                                }
+                                error = tr("مُسح الأساس — يُضبط من أول فحص سليم تالٍ.")
+                            }) { Text(tr("مسح الأساس")) }
+                        }
+                        if (existing.checkLog.isNotEmpty()) {
+                            Text(
+                                tr("سجل الفحوص (آخر 10)"),
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            existing.checkLog.asReversed().forEach { entry ->
+                                Text(
+                                    SimpleDateFormat("MM/dd HH:mm", Locale.US)
+                                        .format(Date(entry.at)) + " • " +
+                                        ipCheckResultLabel(entry.result) +
+                                        if (entry.ip.isNotBlank()) {
+                                            " • ${entry.ip}" +
+                                                if (entry.country.isNotBlank()) {
+                                                    " (${entry.country})"
+                                                } else ""
+                                        } else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ipCheckResultColor(entry.result)
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        tr("فحص تسرب خلفي (اختياري)"),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = bgCheckEnabled,
+                        onCheckedChange = { enabled ->
+                            bgCheckEnabled = enabled
+                            if (enabled &&
+                                android.os.Build.VERSION.SDK_INT >= 33 &&
+                                ctx.checkSelfPermission(
+                                    android.Manifest.permission.POST_NOTIFICATIONS
+                                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notificationLauncher.launch(
+                                    android.Manifest.permission.POST_NOTIFICATIONS
+                                )
+                            }
+                        }
+                    )
+                }
+                Text(
+                    tr("يفحص IP خروج البروكسي كل 15 دقيقة على الأقل في الخلفية وينبّهك بإشعار عند تغيّر أو تسرب محتمل. أندرويد قد يؤخره مع توفير البطارية — لانتظام أفضل استثنِ Ocean من تحسين البطارية في إعدادات الهاتف. كل فحص طلب صدى صغير (الرد أقل من 1KB)."),
+                    style = MaterialTheme.typography.bodySmall
                 )
                 Row(
                     Modifier.fillMaxWidth(),
@@ -1808,9 +2302,27 @@ fun MuseAccountFormDialog(
                         email = email.trim(),
                         status = status,
                         note = note.trim(),
-                        registeredAt = registeredAt
+                        registeredAt = registeredAt,
+                        usagePercent = usagePercent.toInt().coerceIn(0, 100),
+                        usageWarnThreshold = warnThreshold.toInt().coerceIn(1, 100),
+                        usageResetAt = usageResetAt,
+                        usagePeriod = usagePeriod,
+                        sessionTodaySeconds = existing?.sessionTodaySeconds ?: 0L,
+                        sessionTotalSeconds = existing?.sessionTotalSeconds ?: 0L,
+                        sessionDayKey = existing?.sessionDayKey ?: "",
+                        baselineIp = existing?.baselineIp ?: "",
+                        baselineCountry = existing?.baselineCountry ?: "",
+                        baselineAt = existing?.baselineAt ?: 0L,
+                        lastCheckAt = existing?.lastCheckAt ?: 0L,
+                        lastCheckIp = existing?.lastCheckIp ?: "",
+                        lastCheckCountry = existing?.lastCheckCountry ?: "",
+                        lastCheckResult = existing?.lastCheckResult
+                            ?: IpCheckResult.NONE,
+                        checkLog = existing?.checkLog ?: emptyList(),
+                        bgCheckEnabled = bgCheckEnabled
                     )
                 )
+                MuseMonitor.scheduleBackground(ctx)
                 onSaved(
                     if (existing == null) {
                         trf("أُضيف حساب «%s» — تجده في القائمة، اضغطه لفتح جلسته المعزولة.", cleanName)
@@ -1872,6 +2384,19 @@ fun MuseGuideDialog(onDismiss: () -> Unit) {
                 )
                 Text(
                     tr("«استيراد حسابات (TXT)» يضيف تسميات دفعة واحدة (الاسم أو البريد أو الاسم,البريد) حتى حد 12 حساباً، ويرفض أي سطر فيه حقل إضافي قد يكون كلمة مرور. و«نسخة المدير الاحتياطية» تصدّر الحالات والملاحظات والتواريخ إلى ملف JSON وتستوردها بالدمج — بلا جلسات ولا أسرار. وابحث بالاسم أو البريد أو الملاحظة ورشّح بالحالة من أعلى القائمة."),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(tr("٦) مراقبة الاستعمال وتسرب IP"), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    tr("عدّاد الاستعمال يدوي — التطبيق لا يقرأ استعمال Muse آلياً ولا يكشط صفحاته. على بطاقة كل حساب أزرار +1٪ و+5٪ وتصفير، وفي نموذج التعديل منزلق ونسبة دقيقة وعتبة تحذير (افتراضياً 80٪: برتقالي عندها وأحمر عند 100٪) وموعد تجدد بدورة يومية أو أسبوعية أو شهرية أو مرة واحدة — عند مرور الموعد تعود النسبة صفراً عند فتح المدير أو الجلسة التالي ويتقدم الموعد بالدورة. وزمن الجلسة المعروض قياس محلي لدقائق بقاء جلسة الحساب حيّة على هذا الجهاز، لا علاقة له بحدود أي خدمة."),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    tr("فحص تسرب IP لحسابات البروكسي: قبل تحميل muse.ai يتحقق التطبيق من IP الخروج عبر بروكسي الحساب نفسه ويقارنه بأساس متوقع يُضبط من أول فحص سليم. إن تغيّر IP أو البلد يظهر تحذير قبل المتابعة بخيارات اعتماد الأساس الجديد أو المتابعة دونه أو الإلغاء. وإن طابق IP الخروج اتصال جهازك المباشر يظهر تحذير أحمر «تسرب محتمل» ولا تُفتح الجلسة إلا باختيارك الصريح. وأثناء الجلسة يُعاد الفحص كل 5 دقائق وعند العودة من الخلفية، وآخر نتيجة وسجل آخر 10 فحوص على البطاقة وفي نموذج التعديل."),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    tr("حدود الفحص بصراحة: كل فحص طلب صدى IP صغير (الرد أقل من 1KB، ومع الترويسات بضعة كيلوبايتات) بلا أي بيانات حساب. «تسرب محتمل» يعني فقط مطابقة IP الخروج لاتصالك المباشر — لا يكشف كل أنواع التسرب مثل DNS. والحساب بلا بروكسي يظهر «بدون بروكسي — لا فحص تسرب» ولا ندّعي فحصه. والفحص الخلفي اختياري من نموذج الحساب: كل 15 دقيقة على الأقل مع إشعار عند تغيّر أو تسرب، وأندرويد قد يؤخره مع توفير البطارية — استثنِ Ocean من تحسين البطارية لانتظام أفضل. بلا تفعيله لا مراقبة أثناء إغلاق الجلسة."),
                     style = MaterialTheme.typography.bodyMedium
                 )
             }

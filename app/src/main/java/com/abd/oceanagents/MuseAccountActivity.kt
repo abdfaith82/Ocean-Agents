@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,8 +24,10 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -96,6 +99,27 @@ open class MuseAccountActivity : ComponentActivity() {
     private var currentSlot = 1
     @Volatile
     private var canGoBackState = false
+    /** v2.1: طابع بدء الجلسة الحيّة لقياس زمنها محلياً. */
+    private var resumeStampMs = 0L
+    /** v2.1: فحص IP عند العودة من الخلفية (يُسجَّل من Compose). */
+    @Volatile
+    var resumeCheckCallback: (() -> Unit)? = null
+
+    override fun onResume() {
+        super.onResume()
+        resumeStampMs = System.currentTimeMillis()
+        resumeCheckCallback?.invoke()
+    }
+
+    override fun onPause() {
+        if (resumeStampMs > 0L) {
+            MuseMonitor.accumulateSessionTime(
+                this, currentSlot, System.currentTimeMillis() - resumeStampMs
+            )
+            resumeStampMs = 0L
+        }
+        super.onPause()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -306,7 +330,13 @@ open class MuseAccountActivity : ComponentActivity() {
             }
         }
         s.open(runtime)
-        s.loadUri(MUSE_HOME_URL)
+        // v2.1: حساب بروكسي لا يحمّل muse.ai قبل فحص IP
+        // الخروج ومقارنته بالأساس (بوابة في Compose أدناه).
+        // حساب مباشر يحمّل فوراً — لا فحص تسرب له ولا ادعاء.
+        MuseMonitor.applyDueResets(ctx)
+        if (!account.useProxy) {
+            s.loadUri(MUSE_HOME_URL)
+        }
 
         // زر رجوع النظام: داخل الصفحة أولاً، وإلا رجوع للمدير
         // (داخل التطبيق) — لا خروج من التطبيق من جلسة حساب.
@@ -324,17 +354,100 @@ open class MuseAccountActivity : ComponentActivity() {
                 var exitIp by remember { mutableStateOf("…") }
                 var showGuide by remember { mutableStateOf(false) }
                 var drawerSearch by remember { mutableStateOf("") }
-                val accounts = remember {
+                // v2.1 بوابة فحص IP قبل الفتح + تحذيرات أثناء الجلسة.
+                var gatePassed by remember { mutableStateOf(!account.useProxy) }
+                var gateChecking by remember { mutableStateOf(account.useProxy) }
+                var gateOutcome by remember { mutableStateOf<LeakCheckOutcome?>(null) }
+                var sessionOutcome by remember {
+                    mutableStateOf<LeakCheckOutcome?>(null)
+                }
+                var failBanner by remember { mutableStateOf("") }
+                var lastCheckRunAt by remember { mutableStateOf(0L) }
+                val accounts = remember(drawerState.isOpen) {
                     MuseAccountStore.loadAccounts(ctx)
                 }
-                val checkIp: () -> Unit = {
-                    exitIp = "…"
-                    scope.launch(Dispatchers.IO) {
-                        val ip = IpCheck.fetchForMuseAccount(ctx, account) ?: "—"
-                        withContext(Dispatchers.Main) { exitIp = ip }
+                val freshAccount = accounts.firstOrNull { it.slot == slot } ?: account
+
+                fun loadHome() {
+                    if (!gatePassed) {
+                        gatePassed = true
+                        s.loadUri(MUSE_HOME_URL)
                     }
                 }
-                LaunchedEffect(slot) { checkIp() }
+
+                fun handleOutcome(outcome: LeakCheckOutcome?, preOpen: Boolean) {
+                    if (outcome == null) {
+                        if (preOpen) loadHome()
+                        return
+                    }
+                    exitIp = outcome.ip.ifBlank { "—" }
+                    when (outcome.result) {
+                        IpCheckResult.OK -> {
+                            failBanner = ""
+                            if (preOpen) loadHome()
+                        }
+                        IpCheckResult.CHANGED, IpCheckResult.LEAK -> {
+                            if (preOpen) gateOutcome = outcome
+                            else sessionOutcome = outcome
+                        }
+                        IpCheckResult.FAILED -> {
+                            if (preOpen) {
+                                gateOutcome = outcome
+                            } else {
+                                failBanner = tr(
+                                    "فشل فحص IP الدوري — قد يكون البروكسي متوقفاً. الصفحة ما زالت عبر بروكسي الحساب، لا اتصال مباشر صامت."
+                                )
+                            }
+                        }
+                        IpCheckResult.NONE -> if (preOpen) loadHome()
+                    }
+                }
+
+                fun runCheckNow(preOpen: Boolean, force: Boolean = false) {
+                    if (!account.useProxy) return
+                    val now = System.currentTimeMillis()
+                    if (!force && now - lastCheckRunAt < 60_000L) return
+                    lastCheckRunAt = now
+                    if (preOpen) gateChecking = true
+                    scope.launch(Dispatchers.IO) {
+                        val outcome = MuseMonitor.runCheck(ctx, slot)
+                        withContext(Dispatchers.Main) {
+                            gateChecking = false
+                            handleOutcome(outcome, preOpen)
+                        }
+                    }
+                }
+
+                val checkIp: () -> Unit = {
+                    if (account.useProxy) {
+                        exitIp = "…"
+                        runCheckNow(preOpen = false, force = true)
+                    } else {
+                        exitIp = "…"
+                        scope.launch(Dispatchers.IO) {
+                            val ip = IpCheck.fetchForMuseAccount(ctx, account) ?: "—"
+                            withContext(Dispatchers.Main) { exitIp = ip }
+                        }
+                    }
+                }
+                LaunchedEffect(slot) {
+                    if (account.useProxy) {
+                        runCheckNow(preOpen = true, force = true)
+                    } else {
+                        checkIp()
+                    }
+                    // فحص دوري كل 5 دقائق أثناء حياة الجلسة.
+                    while (true) {
+                        kotlinx.coroutines.delay(5L * 60L * 1000L)
+                        if (gatePassed) runCheckNow(preOpen = false)
+                    }
+                }
+                // فحص عند العودة من الخلفية (مع منع التكرار 60 ثانية).
+                LaunchedEffect(slot) {
+                    resumeCheckCallback = {
+                        if (gatePassed) runCheckNow(preOpen = false)
+                    }
+                }
 
                 ModalNavigationDrawer(
                     drawerState = drawerState,
@@ -344,17 +457,12 @@ open class MuseAccountActivity : ComponentActivity() {
                                 Modifier.fillMaxSize().padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        tr("حسابات Muse"),
-                                        style = MaterialTheme.typography.titleLarge
-                                    )
-                                    Text(
-                                        tr("قائمة الحسابات — جلسة وبروكسي معزولان لكل حساب"),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                OceanHeroHeader(
+                                    title = "Ocean Agents",
+                                    subtitle = tr("محيط الوكلاء — حسابات Muse"),
+                                    tagline = tr("قائمة الحسابات — جلسة وبروكسي معزولان لكل حساب"),
+                                    compact = true
+                                )
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Card(
                                         Modifier.weight(1f).clickable {
@@ -456,6 +564,27 @@ open class MuseAccountActivity : ComponentActivity() {
                                                     style = MaterialTheme.typography.bodySmall
                                                 )
                                                 Text(
+                                                    trf(
+                                                        "الاستعمال اليدوي: %s٪",
+                                                        other.usagePercent.toString()
+                                                    ) + MuseMonitor.usageWarningText(other)
+                                                        ?.let { " • $it" }.orEmpty(),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MuseMonitor.usageColor(other)
+                                                )
+                                                Text(
+                                                    MuseMonitor.lastCheckLabel(other),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (other.useProxy) {
+                                                        ipCheckResultColor(
+                                                            other.lastCheckResult
+                                                        )
+                                                    } else {
+                                                        MaterialTheme.colorScheme
+                                                            .onSurfaceVariant
+                                                    }
+                                                )
+                                                Text(
                                                     museLastOpenedLabel(other),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -489,6 +618,7 @@ open class MuseAccountActivity : ComponentActivity() {
                         Column(Modifier.fillMaxSize()) {
                             Row(
                                 Modifier.fillMaxWidth()
+                                    .background(OceanPalette.accentGradient)
                                     .padding(horizontal = 8.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -498,18 +628,21 @@ open class MuseAccountActivity : ComponentActivity() {
                                 }) {
                                     Icon(
                                         Icons.Filled.Menu,
-                                        contentDescription = tr("قائمة الحسابات")
+                                        contentDescription = tr("قائمة الحسابات"),
+                                        tint = androidx.compose.ui.graphics.Color.White
                                     )
                                 }
                                 Text(
                                     account.name,
                                     style = MaterialTheme.typography.titleLarge,
+                                    color = androidx.compose.ui.graphics.Color.White,
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(onClick = { s.reload() }) {
                                     Icon(
                                         Icons.Filled.Refresh,
-                                        contentDescription = tr("تحديث الصفحة")
+                                        contentDescription = tr("تحديث الصفحة"),
+                                        tint = androidx.compose.ui.graphics.Color.White
                                     )
                                 }
                             }
@@ -531,6 +664,26 @@ open class MuseAccountActivity : ComponentActivity() {
                                     Text(tr("فحص IP"))
                                 }
                             }
+                            Text(
+                                MuseMonitor.lastCheckLabel(freshAccount) +
+                                    MuseMonitor.usageWarningText(freshAccount)
+                                        ?.let { " • $it" }.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (account.useProxy) {
+                                    ipCheckResultColor(freshAccount.lastCheckResult)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            if (failBanner.isNotEmpty()) {
+                                Text(
+                                    failBanner,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
+                            }
                             AndroidView(
                                 factory = { c -> GeckoView(c).also { it.setSession(s) } },
                                 modifier = Modifier.fillMaxWidth().weight(1f)
@@ -548,6 +701,74 @@ open class MuseAccountActivity : ComponentActivity() {
                             )
                         }
                     }
+                }
+                // v2.1: شاشة انتظار فحص ما قبل الفتح — muse.ai
+                // لا يُحمَّل قبل نتيجة الفحص أو قرار المستخدم.
+                if (gateChecking && !gatePassed) {
+                    Box(
+                        Modifier.fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            Modifier.padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            CircularProgressIndicator()
+                            Text(
+                                trf("حساب «%s»", account.name),
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                tr("جارٍ فحص IP الخروج عبر بروكسي الحساب قبل فتح muse.ai…"),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            OutlinedButton(onClick = { finish() }) {
+                                Text(tr("إلغاء"))
+                            }
+                        }
+                    }
+                }
+                gateOutcome?.let { outcome ->
+                    LeakWarningDialog(
+                        outcome = outcome,
+                        preOpen = true,
+                        onAdoptBaseline = {
+                            MuseMonitor.adoptBaseline(
+                                ctx, slot, outcome.ip, outcome.country
+                            )
+                            gateOutcome = null
+                            loadHome()
+                        },
+                        onContinue = {
+                            gateOutcome = null
+                            loadHome()
+                        },
+                        onRetry = {
+                            gateOutcome = null
+                            runCheckNow(preOpen = true, force = true)
+                        },
+                        onClose = { finish() }
+                    )
+                }
+                sessionOutcome?.let { outcome ->
+                    LeakWarningDialog(
+                        outcome = outcome,
+                        preOpen = false,
+                        onAdoptBaseline = {
+                            MuseMonitor.adoptBaseline(
+                                ctx, slot, outcome.ip, outcome.country
+                            )
+                            sessionOutcome = null
+                        },
+                        onContinue = { sessionOutcome = null },
+                        onRetry = {
+                            sessionOutcome = null
+                            runCheckNow(preOpen = false, force = true)
+                        },
+                        onClose = { finish() }
+                    )
                 }
                 if (showGuide) {
                     MuseGuideDialog(onDismiss = { showGuide = false })
@@ -602,4 +823,80 @@ internal fun buildMuseYaml(
     lines += opts.copy(rejectThirdPartyCookies = false).toYamlLines()
     lines += "  intl.accept_languages: \"ar, en-US, en\""
     return lines.joinToString("\n")
+}
+
+/** حوار تحذير فحص IP (v2.1) قبل الفتح أو أثناء الجلسة.
+ * زر الرجوع/الإغلاق الخارجي: تسرب أو فشل قبل الفتح = إغلاق
+ * الجلسة (لا متابعة صامتة)، وتغيّر = متابعة دون تحديث الأساس. */
+@androidx.compose.runtime.Composable
+internal fun LeakWarningDialog(
+    outcome: LeakCheckOutcome,
+    preOpen: Boolean,
+    onAdoptBaseline: () -> Unit,
+    onContinue: () -> Unit,
+    onRetry: () -> Unit,
+    onClose: () -> Unit
+) {
+    val dismiss = {
+        when (outcome.result) {
+            IpCheckResult.CHANGED -> onContinue()
+            else -> onClose()
+        }
+    }
+    val title = when (outcome.result) {
+        IpCheckResult.LEAK -> tr("تسرب محتمل: IP الخروج يطابق اتصالك المباشر")
+        IpCheckResult.CHANGED -> tr("تغيّر IP الخروج عن الأساس المتوقع")
+        else -> tr("فشل فحص IP الخروج")
+    }
+    val body = when (outcome.result) {
+        IpCheckResult.LEAK -> trf(
+            "IP خروج البروكسي الآن %s وهو نفسه IP اتصال جهازك المباشر. قد يعني أن البروكسي لا يخفي عنوانك. لن تُفتح الجلسة إلا باختيارك الصريح.",
+            outcome.ip
+        )
+        IpCheckResult.CHANGED -> trf(
+            "الأساس المتوقع: %s%s — الخروج الآن: %s%s. قد يكون تبدّلاً طبيعياً من مزود البروكسي أو بروكسي مختلفاً عن قصدك.",
+            outcome.baselineIp,
+            if (outcome.baselineCountry.isNotBlank()) {
+                " (${outcome.baselineCountry})"
+            } else "",
+            outcome.ip,
+            if (outcome.country.isNotBlank()) " (${outcome.country})" else ""
+        )
+        else -> tr(
+            "لم يُعد البروكسي IP خروج (قد يكون متوقفاً أو بياناته خاطئة). لن نفتح الجلسة مباشرة بلا بروكسي بصمت — أعد الفحص أو أغلق. المتابعة رغم الفشل تبقي الصفحة عبر بروكسي الحساب، لكن بلا تحقق."
+        )
+    }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(body, style = MaterialTheme.typography.bodyMedium)
+                if (outcome.result == IpCheckResult.CHANGED) {
+                    TextButton(onClick = onAdoptBaseline) {
+                        Text(tr("متابعة وتحديث الأساس"))
+                    }
+                    TextButton(onClick = onContinue) {
+                        Text(tr("متابعة دون تحديث الأساس"))
+                    }
+                }
+                if (outcome.result == IpCheckResult.FAILED) {
+                    TextButton(onClick = onRetry) { Text(tr("إعادة الفحص")) }
+                    TextButton(onClick = onContinue) {
+                        Text(tr("المتابعة رغم فشل الفحص"))
+                    }
+                }
+                if (outcome.result == IpCheckResult.LEAK) {
+                    TextButton(onClick = onContinue) {
+                        Text(tr("متابعة رغم التحذير"))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onClose) {
+                Text(if (preOpen) tr("إلغاء وعدم الفتح") else tr("إغلاق الجلسة"))
+            }
+        }
+    )
 }
