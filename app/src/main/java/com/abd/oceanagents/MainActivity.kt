@@ -107,6 +107,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLog.install(applicationContext)
+        OceanPrefs.load(this)
         launchedFromLauncher = intent.action == Intent.ACTION_MAIN
         val ctx = this
         val reconnectRequested = intent.getBooleanExtra("reconnect_vpn", false)
@@ -195,6 +196,26 @@ class MainActivity : ComponentActivity() {
                     intent.getStringExtra("open_screen")
                         ?: if (intent.getBooleanExtra("open_settings", false)) "settings" else null
                 )
+            }
+            // قاعدة الرجوع: شاشة فرعية ← الرئيسية، والخروج
+            // من الجذر فقط بضغطتين مع تنبيه عربي.
+            var lastBackAt by remember { mutableStateOf(0L) }
+            androidx.activity.compose.BackHandler {
+                if (managerScreen != null) {
+                    managerScreen = null
+                } else {
+                    val now = System.currentTimeMillis()
+                    if (now - lastBackAt < 2_000L) {
+                        finish()
+                    } else {
+                        lastBackAt = now
+                        android.widget.Toast.makeText(
+                            ctx,
+                            tr("اضغط مرة أخرى للخروج"),
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
             }
             val darkTheme = when (appSettings.theme) {
                 "dark" -> true
@@ -470,6 +491,12 @@ class MainActivity : ComponentActivity() {
                         onBack = { managerScreen = null },
                         onNeedPermission = onNeedPermission
                     )
+                } else if (managerScreen == "prompts") {
+                    // v2.3: مكتبة البرومبتات العربية.
+                    PromptLibraryScreen(
+                        ctx = ctx,
+                        onBack = { managerScreen = null }
+                    )
                 } else if (managerScreen == "muse-accounts") {
                     // v1.8: حسابات Muse المعزولة (جلسة وبروكسي
                     // لكل حساب) — من بطاقة المدير ومن قائمة ⋮
@@ -609,6 +636,20 @@ class MainActivity : ComponentActivity() {
                             )
                             Button(onClick = { managerScreen = "muse-accounts" }) {
                                 Text(tr("فتح حسابات Muse"))
+                            }
+                        }
+                    }
+
+                    // v2.3: مدخل مكتبة البرومبتات العربية.
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(tr("مكتبة البرومبتات العربية"), style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                tr("قوالب جاهزة للعناوين والريلات والدراسة والعمل الحر — انسخ بلمسة أو اسأل من خانة حساب تختارها وتلصق بنفسك."),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Button(onClick = { managerScreen = "prompts" }) {
+                                Text(tr("فتح مكتبة البرومبتات"))
                             }
                         }
                     }

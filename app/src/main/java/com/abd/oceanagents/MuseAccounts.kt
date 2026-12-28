@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -153,7 +154,16 @@ data class MuseAccount(
     var lastCheckResult: IpCheckResult = IpCheckResult.NONE,
     var checkLog: List<IpCheckLogEntry> = emptyList(),
     /** فحص تسرب خلفي اختياري كل 15 دقيقة على الأقل. */
-    var bgCheckEnabled: Boolean = false
+    var bgCheckEnabled: Boolean = false,
+    /** v2.3 وسوم تنظيم (جاهزة أو مخصصة) — فلترة وبحث. */
+    var tags: List<String> = emptyList(),
+    /** v2.3 أفاتار: إيموجي مختار أو "" لحرف الاسم على لون. */
+    var avatarEmoji: String = "",
+    var avatarColor: String = "0B7285",
+    /** v2.3 منصة بداية الخانة ورابطها المخصص إن وُجد.
+     * الخانات القديمة بلا قيمة تبقى Muse كما كانت. */
+    var platform: String = "muse",
+    var startUrl: String = ""
 )
 
 /** حالة الحساب اليدوية (v2.0) — يضبطها المستخدم بنفسه،
@@ -225,7 +235,7 @@ data class AccountImportReport(
     val rejected: List<Pair<Int, AccountLineError>>
 )
 
-data class BackupImportReport(val added: Int, val updated: Int, val skipped: Int)
+data class BackupImportReport(val added: Int, val updated: Int, val skipped: Int, val promptsAdded: Int = 0)
 
 private fun looksLikeEmail(field: String): Boolean {
     if (field.any { it.isWhitespace() }) return false
@@ -352,6 +362,22 @@ object MuseAccountStore {
         return arr
     }
 
+    fun tagsJson(tags: List<String>): JSONArray {
+        val arr = JSONArray()
+        tags.forEach { arr.put(it) }
+        return arr
+    }
+
+    fun parseTags(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val tag = arr.optString(i, "").trim()
+            if (tag.isNotEmpty() && tag !in out) out += tag
+        }
+        return out.take(8)
+    }
+
     fun profileDir(ctx: Context, slot: Int): File =
         File(ctx.filesDir, "gecko-profile-muse-$slot")
 
@@ -467,7 +493,12 @@ object MuseAccountStore {
                         IpCheckResult.valueOf(o.optString("lastCheckResult", ""))
                     }.getOrDefault(IpCheckResult.NONE),
                     checkLog = parseCheckLog(o.optJSONArray("checkLog")),
-                    bgCheckEnabled = o.optBoolean("bgCheckEnabled", false)
+                    bgCheckEnabled = o.optBoolean("bgCheckEnabled", false),
+                    tags = parseTags(o.optJSONArray("tags")),
+                    avatarEmoji = o.optString("avatarEmoji", ""),
+                    avatarColor = o.optString("avatarColor", "0B7285"),
+                    platform = o.optString("platform", "muse"),
+                    startUrl = o.optString("startUrl", "")
                 )
             }
             out.filter { it.slot in 1..MAX_MUSE_ACCOUNTS }
@@ -510,6 +541,11 @@ object MuseAccountStore {
                     put("lastCheckResult", a.lastCheckResult.name)
                     put("checkLog", checkLogJson(a.checkLog))
                     put("bgCheckEnabled", a.bgCheckEnabled)
+                    put("tags", tagsJson(a.tags))
+                    put("avatarEmoji", a.avatarEmoji)
+                    put("avatarColor", a.avatarColor)
+                    put("platform", a.platform)
+                    put("startUrl", a.startUrl)
                 })
             }
             File(ctx.filesDir, ACCOUNTS_FILE).writeText(arr.toString())
@@ -639,14 +675,22 @@ object MuseAccountStore {
                 put("lastCheckResult", a.lastCheckResult.name)
                 put("checkLog", checkLogJson(a.checkLog))
                 put("bgCheckEnabled", a.bgCheckEnabled)
+                // v2.3: وسوم وأفاتار ومنصة — تنظيم محلي فقط.
+                put("tags", tagsJson(a.tags))
+                put("avatarEmoji", a.avatarEmoji)
+                put("avatarColor", a.avatarColor)
+                put("platform", a.platform)
+                put("startUrl", a.startUrl)
             })
         }
         return JSONObject().apply {
             put("app", "ocean-agents")
             put("kind", "muse-accounts-backup")
-            put("version", 2)
+            put("version", 3)
             put("exportedAt", System.currentTimeMillis())
             put("accounts", arr)
+            // v2.3: قوالب البرومبتات الخاصة تدخل النسخة أيضاً.
+            put("prompts", PromptStore.promptsJson(ctx))
         }.toString(2)
     }
 
@@ -700,6 +744,12 @@ object MuseAccountStore {
                 }.getOrDefault(IpCheckResult.NONE)
                 target.checkLog = parseCheckLog(o.optJSONArray("checkLog"))
                 target.bgCheckEnabled = o.optBoolean("bgCheckEnabled", false)
+                // v2.3: غيابها في نسخ v1/v2 يعني الافتراضي.
+                target.tags = parseTags(o.optJSONArray("tags"))
+                target.avatarEmoji = o.optString("avatarEmoji", "")
+                target.avatarColor = o.optString("avatarColor", "0B7285")
+                target.platform = o.optString("platform", "muse")
+                target.startUrl = o.optString("startUrl", "")
             }
             val existing = accounts.firstOrNull {
                 (email.isNotEmpty() && it.email.equals(email, ignoreCase = true)) ||
@@ -743,7 +793,10 @@ object MuseAccountStore {
             }
         }
         if (added > 0 || updated > 0) saveAccounts(ctx, accounts)
-        return BackupImportReport(added, updated, skipped)
+        val promptsAdded = PromptStore.importPrompts(
+            ctx, root.optJSONArray("prompts")
+        )
+        return BackupImportReport(added, updated, skipped, promptsAdded)
     }
 
     // ---------- البروكسيات المستوردة ----------
@@ -954,6 +1007,14 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
     var showBackup by remember { mutableStateOf(false) }
     var backupReport by remember { mutableStateOf<BackupImportReport?>(null) }
     var nowTick by remember { mutableStateOf(System.currentTimeMillis()) }
+    // v2.3: فلترة وسوم + مكتبة برومبتات + ثيمات + تحديث آمن.
+    var tagFilter by remember { mutableStateOf<String?>(null) }
+    var showPrompts by remember { mutableStateOf(false) }
+    var showThemes by remember { mutableStateOf(false) }
+    var showUpdate by remember { mutableStateOf(false) }
+    var updateNotice by remember {
+        mutableStateOf<OceanUpdate.Latest?>(null)
+    }
     val scope = rememberCoroutineScope()
 
     fun refresh() {
@@ -968,6 +1029,15 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
         MuseMonitor.applyDueResets(ctx)
         MuseMonitor.scheduleBackground(ctx)
         refresh()
+        // v2.3: فحص تحديث تلقائي مقتصد — مرة باليوم كحد
+        // أقصى، صامت إلا إن وُجد إصدار أحدث فعلاً.
+        if (OceanUpdate.autoCheckDue(ctx)) {
+            OceanUpdate.markAutoChecked(ctx)
+            val result = withContext(Dispatchers.IO) { OceanUpdate.check() }
+            if (result is OceanUpdate.Result.Newer) {
+                updateNotice = result.latest
+            }
+        }
         while (true) {
             delay(60_000L)
             nowTick = System.currentTimeMillis()
@@ -1054,12 +1124,23 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
     val usedProxyIds = accounts.filter { it.useProxy }.map { it.proxyId }.toSet()
     val freeProxies = proxies.count { it.id !in usedProxyIds }
     val query = searchQuery.trim().lowercase()
+    val allTags = accounts.flatMap { it.tags }.distinct()
     val visibleAccounts = accounts.filter { account ->
         (statusFilter == null || account.status == statusFilter) &&
+            (tagFilter == null || tagFilter in account.tags) &&
             (query.isEmpty() ||
                 account.name.lowercase().contains(query) ||
                 account.email.lowercase().contains(query) ||
-                account.note.lowercase().contains(query))
+                account.note.lowercase().contains(query) ||
+                account.tags.any { it.lowercase().contains(query) } ||
+                platformLabel(account).lowercase().contains(query))
+    }
+
+    // v2.3: مكتبة البرومبتات شاشة كاملة فوق المدير —
+    // الرجوع منها للمدير، لا خروج من التطبيق.
+    if (showPrompts) {
+        PromptLibraryScreen(ctx = ctx, onBack = { showPrompts = false })
+        return
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1150,12 +1231,52 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
                 }
             }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Card(
+                Modifier.weight(1f).combinedClickable(onClick = { showPrompts = true })
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Filled.MenuBook, contentDescription = null)
+                    Text(tr("مكتبة البرومبتات العربية"), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        tr("قوالب عناوين وريلات ودراسة — نسخ أو اسأل من خانة"),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+            Card(
+                Modifier.weight(1f).combinedClickable(onClick = { showThemes = true })
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Filled.Shield, contentDescription = null)
+                    Text(tr("ثيمات Ocean"), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        tr("خمس لوحات ألوان فاتحة وداكنة للتطبيق كله"),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                trf("الإصدار %s", OCEAN_VERSION),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(onClick = { showUpdate = true }) {
+                Text(tr("فحص التحديثات"))
+            }
+        }
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
             singleLine = true,
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            label = { Text(tr("بحث بالاسم أو البريد أو الملاحظة")) },
+            label = { Text(tr("بحث بالاسم أو البريد أو الملاحظة أو الوسم")) },
             modifier = Modifier.fillMaxWidth()
         )
         Row(
@@ -1183,6 +1304,35 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
                         )
                     }
                 )
+            }
+        }
+        if (allTags.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = tagFilter == null,
+                    onClick = { tagFilter = null },
+                    label = { Text(tr("كل الوسوم")) }
+                )
+                allTags.forEach { tag ->
+                    FilterChip(
+                        selected = tagFilter == tag,
+                        onClick = {
+                            tagFilter = if (tagFilter == tag) null else tag
+                        },
+                        label = {
+                            Text(
+                                trf(
+                                    "%s (%s)",
+                                    tr(tag),
+                                    accounts.count { tag in it.tags }.toString()
+                                )
+                            )
+                        }
+                    )
+                }
             }
         }
         if (accounts.isEmpty()) {
@@ -1216,16 +1366,25 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(
                                 Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    account.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                AccountAvatar(account, 44)
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        account.name,
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        platformLabel(account),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme
+                                            .onSurfaceVariant
+                                    )
+                                }
                                 AccountStatusChip(account.status) { statusFor = account }
                             }
+                            AccountTagChips(account.tags)
                             if (account.email.isNotEmpty()) {
                                 Text(
                                     account.email,
@@ -1614,7 +1773,12 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
                                 report.added.toString(),
                                 report.updated.toString(),
                                 report.skipped.toString()
-                            ),
+                            ) + if (report.promptsAdded > 0) {
+                                " • " + trf(
+                                    "قوالب برومبت أُضيفت %s",
+                                    report.promptsAdded.toString()
+                                )
+                            } else "",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
@@ -1766,6 +1930,19 @@ fun MuseAccountsScreen(ctx: Context, onBack: () -> Unit, autoCreate: Boolean = f
             }
         )
     }
+    if (showThemes) {
+        OceanThemePickerDialog(ctx = ctx, onDismiss = { showThemes = false })
+    }
+    if (showUpdate) {
+        OceanUpdateDialog(ctx = ctx, onDismiss = { showUpdate = false })
+    }
+    updateNotice?.let { latest ->
+        OceanUpdateNoticeDialog(
+            ctx = ctx,
+            latest = latest,
+            onDismiss = { updateNotice = null }
+        )
+    }
 }
 
 /** حوار إضافة/تعديل حساب: اسم + مفتاح بروكسي + مصدر البروكسي
@@ -1822,6 +1999,19 @@ fun MuseAccountFormDialog(
     }
     var bgCheckEnabled by remember {
         mutableStateOf(existing?.bgCheckEnabled ?: false)
+    }
+    // v2.3: منصة الخانة ووسومها وأفاتارها.
+    var platform by remember {
+        mutableStateOf(SlotPlatform.fromId(existing?.platform ?: "muse"))
+    }
+    var customUrl by remember { mutableStateOf(existing?.startUrl ?: "") }
+    var tags by remember {
+        mutableStateOf(existing?.tags ?: emptyList())
+    }
+    var customTag by remember { mutableStateOf("") }
+    var avatarEmoji by remember { mutableStateOf(existing?.avatarEmoji ?: "") }
+    var avatarColor by remember {
+        mutableStateOf(existing?.avatarColor ?: "0B7285")
     }
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -1929,6 +2119,149 @@ fun MuseAccountFormDialog(
                     label = { Text(tr("ملاحظة حرة")) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp, max = 110.dp)
                 )
+                // v2.3: منصة بداية الخانة — اختصار رابط فقط،
+                // العزل والبروكسي والدخول اليدوي كما هي.
+                Text(tr("منصة الخانة"), style = MaterialTheme.typography.titleSmall)
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SlotPlatform.entries.forEach { entry ->
+                        FilterChip(
+                            selected = platform == entry,
+                            onClick = { platform = entry },
+                            label = {
+                                Text(
+                                    if (entry == SlotPlatform.CUSTOM) {
+                                        tr("مخصص")
+                                    } else entry.label
+                                )
+                            }
+                        )
+                    }
+                }
+                if (platform == SlotPlatform.CUSTOM) {
+                    OutlinedTextField(
+                        value = customUrl,
+                        onValueChange = { customUrl = it },
+                        singleLine = true,
+                        label = { Text(tr("رابط البداية المخصص (HTTPS فقط)")) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Text(
+                    tr("المنصة اختصار لرابط بداية الجلسة فقط — الجلسة المعزولة والبروكسي وفحص تسرب IP والدخول اليدوي تعمل كما هي لكل منصة."),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                // v2.3: وسوم جاهزة + وسم مخصص.
+                Text(tr("الوسوم"), style = MaterialTheme.typography.titleSmall)
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    (TAG_PRESETS + tags.filter { it !in TAG_PRESETS })
+                        .forEach { tag ->
+                            FilterChip(
+                                selected = tag in tags,
+                                onClick = {
+                                    tags = if (tag in tags) {
+                                        tags - tag
+                                    } else {
+                                        (tags + tag).take(8)
+                                    }
+                                },
+                                label = { Text(tr(tag)) }
+                            )
+                        }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = customTag,
+                        onValueChange = { customTag = it },
+                        singleLine = true,
+                        label = { Text(tr("وسم مخصص")) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(onClick = {
+                        val tag = customTag.trim()
+                        if (tag.isNotEmpty() && tag !in tags) {
+                            tags = (tags + tag).take(8)
+                        }
+                        customTag = ""
+                    }) { Text(tr("إضافة وسم")) }
+                }
+                // v2.3: أفاتار إيموجي أو حرف على لون.
+                Text(tr("الأفاتار"), style = MaterialTheme.typography.titleSmall)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AccountAvatar(
+                        MuseAccount(
+                            slot = existing?.slot ?: 0,
+                            name = name.ifBlank { "؟" },
+                            useProxy = false, proxyId = "",
+                            inlineHost = "", inlinePort = 0,
+                            inlineUser = "", inlinePass = "",
+                            lastOpened = 0L, createdAt = 0L,
+                            avatarEmoji = avatarEmoji,
+                            avatarColor = avatarColor
+                        ),
+                        48
+                    )
+                    Text(
+                        tr("اختر إيموجي أو اتركه فارغاً ليظهر أول حرف من الاسم على اللون المختار."),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = avatarEmoji.isEmpty(),
+                        onClick = { avatarEmoji = "" },
+                        label = { Text(tr("بلا إيموجي")) }
+                    )
+                    AVATAR_EMOJIS.forEach { emoji ->
+                        FilterChip(
+                            selected = avatarEmoji == emoji,
+                            onClick = { avatarEmoji = emoji },
+                            label = { Text(emoji) }
+                        )
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AVATAR_COLORS.forEach { hex ->
+                        Box(
+                            Modifier.size(34.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    Color(
+                                        0xFF000000 or
+                                            (hex.toLongOrNull(16) ?: 0x0B7285)
+                                    )
+                                )
+                                .clickable { avatarColor = hex },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (avatarColor == hex) {
+                                Text(
+                                    "✓",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            }
+                        }
+                    }
+                }
                 // v2.1: عدّاد استعمال يدوي — بصراحة في الواجهة.
                 Text(tr("مراقبة الاستعمال"), style = MaterialTheme.typography.titleSmall)
                 Text(
@@ -2244,6 +2577,14 @@ fun MuseAccountFormDialog(
                     )
                     return@Button
                 }
+                val cleanStartUrl = if (platform == SlotPlatform.CUSTOM) {
+                    val valid = validateHttpsUrl(customUrl)
+                    if (valid == null) {
+                        error = tr("الرابط المخصص غير صالح — اكتب رابط HTTPS كاملاً مثل https://example.com")
+                        return@Button
+                    }
+                    valid
+                } else ""
                 var proxyId = ""
                 var inlineHost = ""
                 var inlinePort = 0
@@ -2319,7 +2660,12 @@ fun MuseAccountFormDialog(
                         lastCheckResult = existing?.lastCheckResult
                             ?: IpCheckResult.NONE,
                         checkLog = existing?.checkLog ?: emptyList(),
-                        bgCheckEnabled = bgCheckEnabled
+                        bgCheckEnabled = bgCheckEnabled,
+                        tags = tags,
+                        avatarEmoji = avatarEmoji,
+                        avatarColor = avatarColor,
+                        platform = platform.id,
+                        startUrl = cleanStartUrl
                     )
                 )
                 MuseMonitor.scheduleBackground(ctx)
@@ -2399,9 +2745,22 @@ fun MuseGuideDialog(onDismiss: () -> Unit) {
                     tr("حدود الفحص بصراحة: كل فحص طلب صدى IP صغير (الرد أقل من 1KB، ومع الترويسات بضعة كيلوبايتات) بلا أي بيانات حساب. «تسرب محتمل» يعني فقط مطابقة IP الخروج لاتصالك المباشر — لا يكشف كل أنواع التسرب مثل DNS. والحساب بلا بروكسي يظهر «بدون بروكسي — لا فحص تسرب» ولا ندّعي فحصه. والفحص الخلفي اختياري من نموذج الحساب: كل 15 دقيقة على الأقل مع إشعار عند تغيّر أو تسرب، وأندرويد قد يؤخره مع توفير البطارية — استثنِ Ocean من تحسين البطارية لانتظام أفضل. بلا تفعيله لا مراقبة أثناء إغلاق الجلسة."),
                     style = MaterialTheme.typography.bodyMedium
                 )
+                        Text(tr("٧) الوسوم والأفاتار والمنصات والبرومبتات والثيمات"), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    tr("من نموذج تعديل الحساب: وسوم جاهزة (شغل/شخصي/عميل/دراسة) أو وسم مخصص تكتبه، وأفاتار إيموجي أو حرف على لون، ومنصة بداية الخانة (Muse أو ChatGPT أو Gemini أو Claude أو DeepSeek أو Grok أو Manus أو رابط HTTPS مخصص) — المنصة اختصار رابط فقط، والعزل والبروكسي وفحص التسرب والدخول اليدوي كما هي. فلتر بالوسم من شرائح أعلى القائمة، والبحث يطابق الوسوم والمنصة أيضاً."),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    tr("مكتبة البرومبتات العربية فيها قوالب أصلية للعناوين والريلات والدراسة والعمل الحر والسوشيال والبرمجة وقوالبك الخاصة. «نسخ» ينسخ بلمسة، و«اسأل» ينسخ ويفتح الخانة التي تختارها لتلصق بنفسك — لا حقن في أي موقع ولا إرسال أسئلة لأي وسيط مجاني. قوالبك الخاصة تدخل نسخة المدير الاحتياطية."),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    tr("ثيمات Ocean خمس لوحات ألوان من بطاقة «ثيمات Ocean» تُطبَّق على التطبيق كله وشارة الإصدار تبقى أعلى الترويسة. و«فحص التحديثات» يسأل مستودعك على GitHub فقط ويعرض رابط صفحة الإصدار إن وُجد أحدث — فحص تلقائي مرة باليوم كحد أقصى وصامت إلا عند وجود جديد، ولا تحديث صامت ولا مصدر خارجي أبداً."),
+                    style = MaterialTheme.typography.bodyMedium
+                )
             }
         },
-        confirmButton = {
+            confirmButton = {
             TextButton(onClick = onDismiss) { Text(tr("فهمت")) }
         }
     )

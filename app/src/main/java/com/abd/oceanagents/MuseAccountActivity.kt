@@ -133,6 +133,7 @@ open class MuseAccountActivity : ComponentActivity() {
             return
         }
         MuseAccountStore.touchOpened(ctx, slot)
+        OceanPrefs.load(ctx)
         val appSettings = AppSettings.load(ctx)
         // isSystemInDarkTheme دالة @Composable — هنا خارج
         // التركيب، فنقرأ وضع النظام من الموارد مباشرة.
@@ -335,7 +336,7 @@ open class MuseAccountActivity : ComponentActivity() {
         // حساب مباشر يحمّل فوراً — لا فحص تسرب له ولا ادعاء.
         MuseMonitor.applyDueResets(ctx)
         if (!account.useProxy) {
-            s.loadUri(MUSE_HOME_URL)
+            s.loadUri(accountStartUrl(account))
         }
 
         // زر رجوع النظام: داخل الصفحة أولاً، وإلا رجوع للمدير
@@ -371,7 +372,7 @@ open class MuseAccountActivity : ComponentActivity() {
                 fun loadHome() {
                     if (!gatePassed) {
                         gatePassed = true
-                        s.loadUri(MUSE_HOME_URL)
+                        s.loadUri(accountStartUrl(account))
                     }
                 }
 
@@ -513,7 +514,7 @@ open class MuseAccountActivity : ComponentActivity() {
                                     leadingIcon = {
                                         Icon(Icons.Filled.Search, contentDescription = null)
                                     },
-                                    label = { Text(tr("بحث بالاسم أو البريد أو الملاحظة")) },
+                                    label = { Text(tr("بحث بالاسم أو البريد أو الملاحظة أو الوسم")) },
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Column(
@@ -525,7 +526,12 @@ open class MuseAccountActivity : ComponentActivity() {
                                         drawerQuery.isEmpty() ||
                                             other.name.lowercase().contains(drawerQuery) ||
                                             other.email.lowercase().contains(drawerQuery) ||
-                                            other.note.lowercase().contains(drawerQuery)
+                                            other.note.lowercase().contains(drawerQuery) ||
+                                            other.tags.any {
+                                                it.lowercase().contains(drawerQuery)
+                                            } ||
+                                            platformLabel(other).lowercase()
+                                                .contains(drawerQuery)
                                     }.forEach { other ->
                                         Card(
                                             Modifier.fillMaxWidth().clickable {
@@ -541,13 +547,30 @@ open class MuseAccountActivity : ComponentActivity() {
                                                 Modifier.padding(12.dp),
                                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                                             ) {
-                                                Text(
-                                                    other.name +
-                                                        if (other.slot == slot) {
-                                                            " • " + tr("الحالي")
-                                                        } else "",
-                                                    style = MaterialTheme.typography.titleMedium
-                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment
+                                                        .CenterVertically,
+                                                    horizontalArrangement =
+                                                        Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    AccountAvatar(other, 36)
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(
+                                                            other.name +
+                                                                if (other.slot == slot) {
+                                                                    " • " + tr("الحالي")
+                                                                } else "",
+                                                            style = MaterialTheme
+                                                                .typography.titleMedium
+                                                        )
+                                                        Text(
+                                                            platformLabel(other),
+                                                            style = MaterialTheme
+                                                                .typography.bodySmall
+                                                        )
+                                                    }
+                                                }
+                                                AccountTagChips(other.tags)
                                                 AccountStatusChip(other.status)
                                                 redemptionCountdown(
                                                     other,
@@ -632,12 +655,20 @@ open class MuseAccountActivity : ComponentActivity() {
                                         tint = androidx.compose.ui.graphics.Color.White
                                     )
                                 }
-                                Text(
-                                    account.name,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = androidx.compose.ui.graphics.Color.White,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                AccountAvatar(freshAccount, 36)
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        account.name,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = androidx.compose.ui.graphics.Color.White
+                                    )
+                                    Text(
+                                        platformLabel(freshAccount),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = androidx.compose.ui.graphics.Color
+                                            .White.copy(alpha = 0.85f)
+                                    )
+                                }
                                 IconButton(onClick = { s.reload() }) {
                                     Icon(
                                         Icons.Filled.Refresh,
@@ -721,7 +752,7 @@ open class MuseAccountActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.titleLarge
                             )
                             Text(
-                                tr("جارٍ فحص IP الخروج عبر بروكسي الحساب قبل فتح muse.ai…"),
+                                tr("جارٍ فحص IP الخروج عبر بروكسي الحساب قبل فتح المنصة…"),
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             OutlinedButton(onClick = { finish() }) {

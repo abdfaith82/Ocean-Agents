@@ -56,6 +56,7 @@ class AgentsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OceanPrefs.load(this)
         val crashFile = File(filesDir, "crash.txt")
         val crash = if (crashFile.exists()) runCatching { crashFile.readText() }.getOrNull() else null
         val settings = Storage(this)

@@ -30,7 +30,9 @@ data class AppSettings(
     /** اللغة الافتراضية للتبويبات الجديدة: ar | en */
     val defaultLanguage: String = "ar",
     /** آخر تبويب فُتح (للصفحة الرئيسية «آخر تبويب») */
-    val lastTabId: Int = 0
+    val lastTabId: Int = 0,
+    /** لوحة ألوان Ocean (v2.3): ocean | sand | night | emerald | violet */
+    val palette: String = "ocean"
 ) {
     fun textScaleFactor(): Float = when (textSize) {
         "small" -> 0.9f
@@ -50,7 +52,8 @@ data class AppSettings(
                 theme = p.getString("theme", "system") ?: "system",
                 textSize = p.getString("textSize", "medium") ?: "medium",
                 defaultLanguage = p.getString("defaultLanguage", "ar") ?: "ar",
-                lastTabId = p.getInt("lastTabId", 0)
+                lastTabId = p.getInt("lastTabId", 0),
+                palette = p.getString("palette", "ocean") ?: "ocean"
             )
         }
 
@@ -63,6 +66,7 @@ data class AppSettings(
                 .putString("textSize", s.textSize)
                 .putString("defaultLanguage", s.defaultLanguage)
                 .putInt("lastTabId", s.lastTabId)
+                .putString("palette", s.palette)
                 .apply()
         }
 

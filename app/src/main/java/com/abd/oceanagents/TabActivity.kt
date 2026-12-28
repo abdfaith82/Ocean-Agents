@@ -139,6 +139,7 @@ open class TabActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OceanPrefs.load(this)
         CrashLog.install(applicationContext)
         val ctx = this
         val tabId = intent.getIntExtra("tab_id", 1)

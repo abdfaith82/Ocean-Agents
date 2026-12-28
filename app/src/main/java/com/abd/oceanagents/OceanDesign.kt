@@ -34,7 +34,7 @@ import kotlin.math.sin
  * «الواقعية» هنا عمق وزجاج وتدرج، لا خامات فوتوغرافية. */
 /** إصدار التطبيق المعروض بشارة أعلى الواجهة (قاعدة عبد
  * 2026-12-27: علامة إصدار واضحة أعلى كل تطبيق). */
-const val OCEAN_VERSION = "2.2"
+const val OCEAN_VERSION = "2.3"
 
 object OceanPalette {
     val DeepNavy = Color(0xFF041E33)
@@ -45,15 +45,21 @@ object OceanPalette {
     val Foam = Color(0xFFE6FFFA)
     val Mist = Color(0xFFBFEFE6)
 
-    val heroGradient = Brush.linearGradient(
-        colors = listOf(DeepNavy, Abyss, Teal, Lagoon),
-        start = Offset(0f, 0f),
-        end = Offset(900f, 700f)
-    )
+    /** تدرج الترويسة حسب لوحة الألوان المختارة (v2.3). */
+    val heroGradient: Brush
+        @Composable get() = Brush.linearGradient(
+            colors = oceanPaletteDef(OceanPrefs.palette).heroColors,
+            start = Offset(0f, 0f),
+            end = Offset(900f, 700f)
+        )
 
-    val accentGradient = Brush.horizontalGradient(
-        colors = listOf(Teal, Lagoon, Emerald)
-    )
+    val accentGradient: Brush
+        @Composable get() = Brush.horizontalGradient(
+            colors = oceanPaletteDef(OceanPrefs.palette).accentColors
+        )
+
+    val badgeColor: Color
+        @Composable get() = oceanPaletteDef(OceanPrefs.palette).badgeColor
 }
 
 /** موجات محيط مرسومة: ثلاث طبقات جيبية بشفافيات متدرجة
@@ -129,7 +135,7 @@ fun OceanHeroHeader(
         ) {
             Box(
                 Modifier.clip(RoundedCornerShape(50))
-                    .background(OceanPalette.Emerald.copy(alpha = 0.92f))
+                    .background(OceanPalette.badgeColor.copy(alpha = 0.92f))
                     .padding(horizontal = 12.dp, vertical = 4.dp)
             ) {
                 Text(
@@ -173,7 +179,7 @@ fun GlassCard(
     val colors = CardDefaults.cardColors(
         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
     )
-    val borderColor = OceanPalette.Lagoon.copy(alpha = 0.35f)
+    val borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
     if (onClick != null) {
         Card(
             onClick = onClick,
@@ -202,14 +208,7 @@ fun OceanScreenBackground(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val brush = if (dark) {
-        Brush.verticalGradient(
-            listOf(Color(0xFF03121F), Color(0xFF06283D), Color(0xFF0A3448))
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(Color(0xFFE8F6F5), Color(0xFFF2FAF8), Color(0xFFFFFFFF))
-        )
-    }
+    val def = oceanPaletteDef(OceanPrefs.palette)
+    val brush = Brush.verticalGradient(if (dark) def.bgDark else def.bgLight)
     Box(modifier.background(brush)) { content() }
 }
