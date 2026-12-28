@@ -205,7 +205,7 @@ fun AccountTagChips(tags: List<String>) {
 
 // ---------- مكتبة البرومبتات العربية ----------
 
-data class PromptTemplate(
+data class ArabicPrompt(
     val id: String,
     val category: String,
     val title: String,
@@ -220,76 +220,76 @@ val PROMPT_CATEGORIES = listOf(
 /** قوالب عربية أصلية كتبناها لعبد (عناوين وريلات ودراسة
  * وعمل حر وسوشيال وبرمجة) — ليست منسوخة من أي تطبيق.
  * {…} مواضع يملؤها بنفسه قبل الإرسال. */
-val BUILTIN_PROMPTS: List<PromptTemplate> = listOf(
-    PromptTemplate(
+val BUILTIN_PROMPTS: List<ArabicPrompt> = listOf(
+    ArabicPrompt(
         "b1", "عناوين", "عنوان ريل يشد من أول ثانية",
         "اقترح 10 عناوين قصيرة لريل عن {الموضوع}، كل عنوان أقل من 6 كلمات، يثير فضول المشاهد من أول ثانية دون مبالغة كاذبة. رتّبها من الأقوى، واشرح بسطر واحد لماذا اخترت الأول."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b2", "عناوين", "10 عناوين بديلة لنفس الفكرة",
         "هذه فكرتي: {الفكرة}. اكتب 10 عناوين بديلة لها بأساليب مختلفة: سؤال، رقم، تحذير، سر، مقارنة. كل عنوان بسطر مستقل دون شرح."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b3", "عناوين", "عنوان ووصف يوتيوب",
         "اكتب عنوان يوتيوب ووصفاً من 3 أسطر لفيديو عن {الموضوع} موجه لجمهور عربي مبتدئ. العنوان واضح وفيه الكلمة المفتاحية، والوصف فيه فائدة المشاهدة و3 وسوم مناسبة."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b4", "ريلات", "سكربت ريل 30 ثانية",
         "اكتب سكربت ريل مدته 30 ثانية باللهجة الشامية عن {الموضوع}: هوك قوي بأول 3 ثوانٍ، ثم الفكرة بمثال واحد بسيط، ثم خاتمة بسؤال للمتابعين. قسّمه لأسطر قصيرة تناسب التعليق الصوتي."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b5", "ريلات", "هوك أول 3 ثوانٍ",
         "أعطني 8 جمل افتتاحية (هوك) لريل عن {الموضوع}، كل جملة أقل من 8 كلمات وتوقف الإبهام عن التمرير. تجنب العبارات المستهلكة مثل «لن تصدق»."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b6", "ريلات", "كابشن وهاشتاغات",
         "اكتب كابشن قصيراً بالشامية لريل عن {الموضوع} ينتهي بسؤال يفتح النقاش، ثم 8 هاشتاغات عربية وإنجليزية مناسبة دون حشو."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b7", "دراسة", "اشرح لي ببساطة",
         "اشرح {المفهوم} كأنني أسمعه لأول مرة: مثال من الحياة اليومية أولاً، ثم التعريف الدقيق، ثم خطأ شائع يقع فيه المبتدئون وكيف أتجنبه."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b8", "دراسة", "أسئلة مراجعة مع الحلول",
         "ضع 10 أسئلة مراجعة عن {الدرس} بمستويات متدرجة، واكتب الحلول في نهاية الرد منفصلة حتى أختبر نفسي قبل قراءتها."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b9", "دراسة", "خطة مذاكرة أسبوع",
         "ضع خطة مذاكرة 7 أيام لموضوع {الموضوع}، ساعة واحدة يومياً من الهاتف. كل يوم: الهدف، وما أراجعه، واختبار قصير من 3 أسئلة."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b10", "عمل حر", "عرض خدمة مقنع",
         "اكتب وصف خدمة لصفحة عمل حر: خدمتي {الخدمة}. ابدأ بمشكلة العميل، ثم ما سيحصل عليه بالضبط، ثم لماذا أنا، واختم بدعوة لمراسلتي. لغة بسيطة بلا وعود مبالغ فيها."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b11", "عمل حر", "رد مهذب على عميل",
         "اكتب رداً مهذباً وقصيراً على عميل قال: «{رسالة العميل}». الرد يحافظ على العلاقة، يوضح حدود الخدمة، ويقترح خطوة تالية واضحة."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b12", "عمل حر", "تسعير خدمة",
         "ساعدني أُسعّر خدمة {الخدمة}: اسألني أولاً عن الوقت والخبرة والسوق، ثم اقترح 3 باقات (أساسية ومتوسطة وكاملة) وما تشمله كل باقة."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b13", "سوشيال", "منشور فيسبوك يفتح نقاشاً",
         "اكتب منشور فيسبوك قصيراً بالشامية عن {الموضوع} يبدأ بقصة أو ملاحظة من الحياة، وينتهي بسؤال واحد يسهل على المتابعين الإجابة عنه."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b14", "سوشيال", "رد على تعليق سلبي",
         "اكتب 3 ردود هادئة ومحترفة على هذا التعليق السلبي: «{التعليق}». رد يمتص الغضب، ورد يصحح معلومة، ورد قصير ينهي النقاش بأدب."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b15", "سوشيال", "أفكار محتوى أسبوع كامل",
         "اقترح خطة محتوى 7 أيام لصفحة عن {مجال الصفحة}: كل يوم فكرة ريل أو منشور، والهوك المقترح، وأفضل وقت للنشر. أفكار قابلة للتنفيذ من الهاتف فقط."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b16", "برمجة", "اشرح هذا الخطأ",
         "هذا خطأ ظهر لي: {نص الخطأ}. اشرح سببه بلغة بسيطة، ثم الحل خطوة بخطوة، ثم كيف أتجنبه مستقبلاً. إن نقصتك معلومة اسألني عنها أولاً."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b17", "برمجة", "راجع كودي",
         "راجع هذا الكود: {الكود}. اذكر الأخطاء أولاً مرتبة بالأهمية، ثم التحسينات، ثم نسخة مصححة كاملة مع شرح ما تغيّر ولماذا."
     ),
-    PromptTemplate(
+    ArabicPrompt(
         "b18", "برمجة", "خطة بناء تطبيق",
         "ضع خطة لبناء تطبيق أندرويد فكرته {الفكرة}: الشاشات الأساسية، البيانات المحفوظة، أصعب جزء تقنياً وكيف يُحل، ونسخة أولى صغيرة قابلة للتجربة خلال أسبوع."
     )
@@ -299,18 +299,18 @@ val BUILTIN_PROMPTS: List<PromptTemplate> = listOf(
 object PromptStore {
     private const val FILE = "prompt_library.json"
 
-    fun loadCustom(ctx: Context): MutableList<PromptTemplate> {
+    fun loadCustom(ctx: Context): MutableList<ArabicPrompt> {
         val f = File(ctx.filesDir, FILE)
         if (!f.exists()) return mutableListOf()
         return runCatching {
             val arr = JSONArray(f.readText())
-            val out = mutableListOf<PromptTemplate>()
+            val out = mutableListOf<ArabicPrompt>()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val title = o.optString("title", "").trim()
                 val body = o.optString("body", "").trim()
                 if (title.isEmpty() || body.isEmpty()) continue
-                out += PromptTemplate(
+                out += ArabicPrompt(
                     id = o.optString("id", "c$i"),
                     category = o.optString("category", "قوالبي"),
                     title = title,
@@ -322,7 +322,7 @@ object PromptStore {
         }.getOrDefault(mutableListOf())
     }
 
-    fun saveCustom(ctx: Context, prompts: List<PromptTemplate>) {
+    fun saveCustom(ctx: Context, prompts: List<ArabicPrompt>) {
         runCatching {
             val arr = JSONArray()
             prompts.filter { it.custom }.forEach { p ->
@@ -365,7 +365,7 @@ object PromptStore {
             val key = title + "\n" + body
             if (key in keys) continue
             keys += key
-            existing += PromptTemplate(
+            existing += ArabicPrompt(
                 id = "c" + System.currentTimeMillis() + "-" + i,
                 category = o.optString("category", "قوالبي"),
                 title = title,
@@ -388,17 +388,17 @@ fun PromptLibraryScreen(ctx: Context, onBack: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf("") }
-    var askFor by remember { mutableStateOf<PromptTemplate?>(null) }
-    var editing by remember { mutableStateOf<PromptTemplate?>(null) }
+    var askFor by remember { mutableStateOf<ArabicPrompt?>(null) }
+    var editing by remember { mutableStateOf<ArabicPrompt?>(null) }
     var showEditor by remember { mutableStateOf(false) }
-    var deleteFor by remember { mutableStateOf<PromptTemplate?>(null) }
+    var deleteFor by remember { mutableStateOf<ArabicPrompt?>(null) }
     val clipboard = LocalClipboardManager.current
 
     fun refresh() {
         custom = PromptStore.loadCustom(ctx)
     }
 
-    fun copyPrompt(prompt: PromptTemplate) {
+    fun copyPrompt(prompt: ArabicPrompt) {
         clipboard.setText(AnnotatedString(prompt.body))
         notice = trf("نُسخ قالب «%s» — الصقه حيث تريد.", prompt.title)
     }
@@ -689,7 +689,7 @@ fun PromptLibraryScreen(ctx: Context, onBack: () -> Unit) {
                     val list = PromptStore.loadCustom(ctx)
                     val current = editing
                     if (current == null) {
-                        list += PromptTemplate(
+                        list += ArabicPrompt(
                             id = "c" + System.currentTimeMillis(),
                             category = cat,
                             title = title.trim(),
